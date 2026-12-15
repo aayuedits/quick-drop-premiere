@@ -88,6 +88,10 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 
 The installer is created at `dist\QuickDrop_Setup.exe`.
 
+## License
+
+[MIT](LICENSE)
+
 ---
 
 Quick Drop is an independent project and is not affiliated with Adobe. Premiere Pro is a trademark of Adobe.
