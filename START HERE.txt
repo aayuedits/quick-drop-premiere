@@ -1,0 +1,14 @@
+QUICK DROP for Premiere Pro - START HERE
+
+To install:
+1. Close Premiere Pro.
+2. Open the "dist" folder and double-click QuickDrop_Setup.exe.
+   If Windows shows a blue warning: More info > Run anyway.
+3. Click Install.
+4. Open Premiere Pro and your project, then press Ctrl + Space.
+5. Click Settings at the bottom and add your SFX and music folders.
+
+You can ignore the other folders. They are the source code.
+
+Latest version:
+https://github.com/aayuedits/quick-drop-premiere/releases/latest/download/QuickDrop_Setup.exe

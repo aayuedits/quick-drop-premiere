@@ -2,6 +2,10 @@
 
 Press **Ctrl + Space** in Premiere Pro, type a few letters, press **Enter**. Quick Drop finds and applies effects, transitions, your own presets, sound effects and songs without leaving the keyboard.
 
+## [⬇ Download Quick Drop for Windows](https://github.com/aayuedits/quick-drop-premiere/releases/latest/download/QuickDrop_Setup.exe)
+
+Close Premiere Pro, run the downloaded file, and click **Install**. You don't need the green **Code** button, which is for the source code.
+
 ![Quick Drop popup](docs/popup.png)
 
 ## What it does
@@ -16,13 +20,15 @@ Press **Ctrl + Space** in Premiere Pro, type a few letters, press **Enter**. Qui
 
 You need Windows and Premiere Pro. It is tested on Premiere Pro 2026 (26.3) with Windows 11. It is set up to load in Premiere Pro 2020 and later, but older versions are untested.
 
-1. Download `QuickDrop.zip` from the [latest release](../../releases/latest) and extract it.
+1. Download [QuickDrop_Setup.exe](https://github.com/aayuedits/quick-drop-premiere/releases/latest/download/QuickDrop_Setup.exe). If your browser warns about it, choose to keep the file.
 2. Close Premiere Pro.
 3. Run `QuickDrop_Setup.exe` and click **Install**. No admin rights are needed.
 4. Open Premiere Pro and your project, then press **Ctrl + Space**.
 5. Click **Settings** in the popup and add your SFX and music folders.
 
 Windows may show "Windows protected your PC" because the app is not code-signed. Click **More info**, then **Run anyway**. If you would rather not, build it yourself with the steps below.
+
+Already downloaded the project with **Code > Download ZIP**? Extract it and run `dist\QuickDrop_Setup.exe`.
 
 ## Shortcuts
 
