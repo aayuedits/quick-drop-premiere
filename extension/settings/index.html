@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Quick Drop</title>
+<style>html,body{margin:0;background:#1e1e1e;color:#aaa;font:13px "Segoe UI",sans-serif}p{padding:16px}</style></head>
+<body>
+<p>Opening Quick Drop settings...</p>
+<script src="../shared/cep.js"></script>
+<script>
+/* Window > Extensions > Quick Drop: settings ki asli window (Windows app) kholo, ye chhota panel band kar do. */
+(function () {
+  var http = require("http"), fs = require("fs"), path = require("path"), cp = require("child_process");
+  var exe = path.join(process.env.LOCALAPPDATA || "", "Programs", "QuickDrop", "QuickDropHelper.exe");
+  function done() { setTimeout(QD.close, 150); }
+  var req = http.get({ host: "127.0.0.1", port: 47393, path: "/settings", timeout: 1500 }, function (res) { res.resume(); done(); });
+  req.on("error", function () {
+    if (fs.existsSync(exe)) cp.spawn(exe, ["--settings"], { detached: true, stdio: "ignore" }).unref();
+    done();
+  });
+  req.on("timeout", function () { req.destroy(); });
+})();
+</script>
+</body></html>
