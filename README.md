@@ -1,2 +1,93 @@
-# quick-drop-premiere
-Ctrl+Space launcher for Adobe Premiere Pro: effects, transitions, your presets, SFX and songs. Windows.
+# Quick Drop for Premiere Pro
+
+Press **Ctrl + Space** in Premiere Pro, type a few letters, press **Enter**. Quick Drop finds and applies effects, transitions, your own presets, sound effects and songs without leaving the keyboard.
+
+![Quick Drop popup](docs/popup.png)
+
+## What it does
+
+- **Effects and transitions:** every one that Premiere Pro reports, including installed plugins. Small typos still match ("gausian" finds Gaussian Blur).
+- **Your presets:** reads the presets you saved in Premiere Pro and rebuilds them on the clip.
+- **SFX and songs:** add your own folders. Sounds go to the playhead, on the first free audio track, so nothing gets overwritten.
+- **Folders:** type `pop`, press Enter on the Pop folder, and browse only those sounds.
+- **Preview and favourites:** listen before you add, and star what you use most.
+
+## Install
+
+You need Windows and Premiere Pro. It is tested on Premiere Pro 2026 (26.3) with Windows 11. It is set up to load in Premiere Pro 2020 and later, but older versions are untested.
+
+1. Download `QuickDrop.zip` from the [latest release](../../releases/latest) and extract it.
+2. Close Premiere Pro.
+3. Run `QuickDrop_Setup.exe` and click **Install**. No admin rights are needed.
+4. Open Premiere Pro and your project, then press **Ctrl + Space**.
+5. Click **Settings** in the popup and add your SFX and music folders.
+
+Windows may show "Windows protected your PC" because the app is not code-signed. Click **More info**, then **Run anyway**. If you would rather not, build it yourself with the steps below.
+
+## Shortcuts
+
+| Key | Action |
+| --- | --- |
+| Ctrl + Space | Open Quick Drop (you can change this in Settings) |
+| Up / Down | Choose a result |
+| Enter | Apply it, or open a folder |
+| Tab | Preview a sound |
+| Ctrl + F | Add or remove a favourite |
+| Ctrl + 1 to 7 | Switch between All, Effects, Transitions, Presets, SFX, Songs and Favourites |
+| Backspace | Leave a folder when the search box is empty |
+| Esc | Close |
+
+Where things go:
+
+- **Effect or preset:** the selected clips, or the clip under the playhead if nothing is selected.
+- **Transition:** the edge of the clip nearest the playhead.
+- **SFX or song:** the playhead, on the first free audio track.
+
+## How it works
+
+Quick Drop has two parts:
+
+1. **A small Windows app** (`helper/`, C#) draws the popup and the settings window. It registers the shortcut only while Premiere Pro is in front, so the keys work normally in other apps.
+2. **A hidden Premiere Pro extension** (`extension/`, CEP and ExtendScript) applies things inside Premiere Pro. The app talks to it over `127.0.0.1`, and it accepts only a short list of Quick Drop commands.
+
+Premiere Pro has no scripting command for applying a saved preset. Quick Drop reads your preset file, adds each effect, and copies its settings.
+
+Quick Drop does not send anything to the internet. Your sound files stay where they are.
+
+## What the installer changes
+
+Everything is installed for the current Windows user only:
+
+- The extension in `%APPDATA%\Adobe\CEP\extensions\com.quickdrop`
+- The app in `%LOCALAPPDATA%\Programs\QuickDrop`, started when you sign in to Windows
+- Your Quick Drop settings in `%APPDATA%\QuickDrop`
+- Adobe's `PlayerDebugMode` setting, turned on so that Premiere Pro loads this unsigned extension. It lets **other unsigned extensions load too**, so only install extensions you trust.
+
+To remove it, go to **Windows Settings > Apps > Installed apps > Quick Drop for Premiere Pro > Uninstall**. This leaves your Quick Drop settings and `PlayerDebugMode` in place.
+
+## Known limits
+
+- Animated presets get only their starting values. Keyframes are not copied.
+- Some plugins store settings in a private format that cannot be copied. Quick Drop tells you when an effect or setting it tried to copy did not apply, but it cannot detect these private settings.
+- Effects and transitions use an undocumented part of Premiere Pro's scripting, so a future update could break them.
+- Windows only.
+
+## Troubleshooting
+
+- **Ctrl + Space does nothing:** check that the blue Quick Drop icon is near the clock. If it isn't, open **Window > Extensions > Quick Drop** in Premiere Pro to start it.
+- **Settings shows "Premiere Pro not connected":** close Premiere Pro and open it again.
+- **A new preset or plugin is missing:** click **Scan effects** in Settings.
+
+## Build it yourself
+
+The build uses the C# compiler that comes with Windows (.NET Framework 4), so there is nothing else to install. In PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+```
+
+The installer is created at `dist\QuickDrop_Setup.exe`.
+
+---
+
+Quick Drop is an independent project and is not affiliated with Adobe. Premiere Pro is a trademark of Adobe.
