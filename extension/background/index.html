@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Quick Drop bridge</title></head>
+<body>
+<script src="../shared/cep.js"></script>
+<script>
+/* Quick Drop bridge: Premiere ke saath chupke se chalta hai.
+   Quick Drop app (Windows window) yahan request bhejta hai, ye Premiere ke andar effect / SFX / preset lagata hai. */
+(function () {
+  var http = require("http"), fs = require("fs"), path = require("path");
+  var dir = path.join(process.env.APPDATA || require("os").homedir(), "QuickDrop");
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  var ALLOWED = { qdApply: 1, qdInsert: 1, qdApplyPreset: 1 };
+
+  function refreshEffects() {
+    return QD.evalScript("qdListEffects()").then(function (r) {
+      if (!r || r.indexOf("ERR") === 0 || r === "EvalScript error.") return "ERR:Couldn't read the effects list";
+      var out = { v: [], a: [], vt: [], at: [] };
+      r.split("\n").forEach(function (line) { var p = line.split("\t"), k = p.shift(); if (out[k]) out[k] = p.filter(Boolean); });
+      fs.writeFileSync(path.join(dir, "effects.json.tmp"), JSON.stringify(out));
+      fs.renameSync(path.join(dir, "effects.json.tmp"), path.join(dir, "effects.json"));
+      return "OK";
+    });
+  }
+
+  function send(res, text) { res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" }); res.end(text); }
+
+  function startServer(port) {
+    var server = http.createServer(function (req, res) {
+      var u = req.url || "";
+      if (req.method === "GET") { send(res, "quickdrop"); return; }
+      if (u.indexOf("/run") !== 0) { send(res, "ERR:unknown"); return; }
+      var body = "";
+      req.on("data", function (c) { body += c; if (body.length > 5e6) req.destroy(); });
+      req.on("end", function () {
+        var msg;
+        try { msg = JSON.parse(body); } catch (e) { send(res, "ERR:bad request"); return; }
+        if (msg.fn === "qdRefreshEffects") { refreshEffects().then(function (r) { send(res, r); }); return; }
+        if (!ALLOWED[msg.fn]) { send(res, "ERR:not allowed"); return; }
+        var args = (msg.args || []).map(function (a) { return JSON.stringify(a); }).join(",");
+        QD.evalScript(msg.fn + "(" + args + ")").then(function (r) { send(res, r === "EvalScript error." ? "ERR:Premiere Pro script error" : r); });
+      });
+    });
+    server.on("error", function () { if (port) startServer(0); });
+    server.listen(port, "127.0.0.1", function () {
+      fs.writeFileSync(path.join(dir, "port"), String(server.address().port));
+    });
+  }
+  startServer(47391);
+  setTimeout(refreshEffects, 4000);
+
+  /* Quick Drop app (shortcut + windows) band ho to chalu karo */
+  var cp = require("child_process");
+  var exe = path.join(process.env.LOCALAPPDATA || "", "Programs", "QuickDrop", "QuickDropHelper.exe");
+  cp.exec('tasklist /FI "IMAGENAME eq QuickDropHelper.exe" /NH', { windowsHide: true }, function (e, out) {
+    if (!/QuickDropHelper/i.test(out || "") && fs.existsSync(exe)) cp.spawn(exe, [], { detached: true, stdio: "ignore" }).unref();
+  });
+})();
+</script>
+</body></html>
