@@ -11,10 +11,13 @@ Close Premiere Pro, run the downloaded file, and click **Install**. You don't ne
 ## What it does
 
 - **Effects and transitions:** every one that Premiere Pro reports, including installed plugins. Small typos still match ("gausian" finds Gaussian Blur).
-- **Your presets:** reads the presets you saved in Premiere Pro and rebuilds them on the clip.
-- **SFX and songs:** add your own folders. Sounds go to the playhead, on the first free audio track, so nothing gets overwritten.
+- **Your presets:** reads the presets you saved in Premiere Pro and rebuilds them on the clip with their values, keyframes and easing.
+- **Premiere Pro's own presets:** the built-in effect presets and Lumetri looks are in the list too.
+- **Several clips at once:** select the clips, press Enter, and all of them get the effect or preset.
+- **SFX and songs:** add as many folders of each as you like. Sounds go to the playhead, on the first free audio track, so nothing gets overwritten.
 - **Folders:** type `pop`, press Enter on the Pop folder, and browse only those sounds.
-- **Preview and favourites:** listen before you add, and star what you use most.
+- **Preview and favourites:** listen before you add. Click the star on a row and it appears in the **Favourites** tab.
+- **Runs only with Premiere Pro:** Quick Drop starts when Premiere Pro opens and closes when Premiere Pro closes.
 
 ## Install
 
@@ -30,6 +33,13 @@ Windows may show "Windows protected your PC" because the app is not code-signed.
 
 Already downloaded the project with **Code > Download ZIP**? Extract it and run `dist\QuickDrop_Setup.exe`.
 
+## Versions
+
+- **Latest version:** the download link at the top always gives you the newest one.
+- **Older versions:** open the [Releases page](https://github.com/aayuedits/quick-drop-premiere/releases), find the version you want, and download `QuickDrop_Setup.exe` under **Assets**.
+- **Switch versions:** close Premiere Pro and run the other installer. It replaces the installed version and keeps your folders and favourites.
+- **Check your version:** look for Quick Drop in **Windows Settings > Apps > Installed apps**.
+
 ## Shortcuts
 
 | Key | Action |
@@ -37,8 +47,9 @@ Already downloaded the project with **Code > Download ZIP**? Extract it and run 
 | Ctrl + Space | Open Quick Drop (you can change this in Settings) |
 | Up / Down | Choose a result |
 | Enter | Apply it, or open a folder |
+| Ctrl + Enter | Apply it and keep Quick Drop open |
 | Tab | Preview a sound |
-| Ctrl + F | Add or remove a favourite |
+| Ctrl + F, or click the star | Add or remove a favourite |
 | Ctrl + 1 to 7 | Switch between All, Effects, Transitions, Presets, SFX, Songs and Favourites |
 | Backspace | Leave a folder when the search box is empty |
 | Esc | Close |
@@ -56,7 +67,7 @@ Quick Drop has two parts:
 1. **A small Windows app** (`helper/`, C#) draws the popup and the settings window. It registers the shortcut only while Premiere Pro is in front, so the keys work normally in other apps.
 2. **A hidden Premiere Pro extension** (`extension/`, CEP and ExtendScript) applies things inside Premiere Pro. The app talks to it over `127.0.0.1`, and it accepts only a short list of Quick Drop commands.
 
-Premiere Pro has no scripting command for applying a saved preset. Quick Drop reads your preset file, adds each effect, and copies its settings.
+Premiere Pro has no scripting command for applying a saved preset. Quick Drop reads your preset file, adds each effect, and copies its settings and keyframes. Scripts cannot write curved easing, so Quick Drop adds extra keyframes along the curve. The movement matches, but you will see more keyframes than in the original preset.
 
 Quick Drop does not send anything to the internet. Your sound files stay where they are.
 
@@ -65,7 +76,7 @@ Quick Drop does not send anything to the internet. Your sound files stay where t
 Everything is installed for the current Windows user only:
 
 - The extension in `%APPDATA%\Adobe\CEP\extensions\com.quickdrop`
-- The app in `%LOCALAPPDATA%\Programs\QuickDrop`, started when you sign in to Windows
+- The app in `%LOCALAPPDATA%\Programs\QuickDrop`. It does not start with Windows. Premiere Pro starts it, and it closes with Premiere Pro
 - Your Quick Drop settings in `%APPDATA%\QuickDrop`
 - Adobe's `PlayerDebugMode` setting, turned on so that Premiere Pro loads this unsigned extension. It lets **other unsigned extensions load too**, so only install extensions you trust.
 
@@ -73,14 +84,16 @@ To remove it, go to **Windows Settings > Apps > Installed apps > Quick Drop for 
 
 ## Known limits
 
-- Animated presets get only their starting values. Keyframes are not copied.
+- **Input LUTs:** a colour preset with an input LUT in Lumetri's Basic Correction gets everything except that LUT, so its colours will differ.
+- **Masks:** a preset with a mask is applied without the mask.
+- For an exact result with those two kinds, drag the preset from Premiere Pro's Effects panel. Quick Drop tells you when this happens.
 - Some plugins store settings in a private format that cannot be copied. Quick Drop tells you when an effect or setting it tried to copy did not apply, but it cannot detect these private settings.
 - Effects and transitions use an undocumented part of Premiere Pro's scripting, so a future update could break them.
 - Windows only.
 
 ## Troubleshooting
 
-- **Ctrl + Space does nothing:** check that the blue Quick Drop icon is near the clock. If it isn't, open **Window > Extensions > Quick Drop** in Premiere Pro to start it.
+- **Ctrl + Space does nothing:** wait a few seconds after Premiere Pro opens, then check that the blue Quick Drop icon is near the clock. If it isn't, open **Window > Extensions > Quick Drop** in Premiere Pro to start it.
 - **Settings shows "Premiere Pro not connected":** close Premiere Pro and open it again.
 - **A new preset or plugin is missing:** click **Scan effects** in Settings.
 
