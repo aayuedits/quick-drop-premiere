@@ -9,6 +9,9 @@ INSTALL (one time)
 2. Double-click QuickDrop_Setup.exe.
    (If Windows shows "Windows protected your PC": click "More info", then "Run anyway".)
 3. Click "Install". That's it. Nothing pops up when you open Premiere Pro.
+   Quick Drop starts with Premiere Pro and closes with it.
+
+Updating from an older version? Do the same 3 steps. Your folders and favourites stay.
 
 ------------------------------------------------
 ADD YOUR SOUNDS (one time)
@@ -17,8 +20,8 @@ ADD YOUR SOUNDS (one time)
    - In Premiere Pro: Window > Extensions > Quick Drop
    - Press Ctrl + Space and click "Settings" at the bottom
    - Double-click the blue Quick Drop icon near the clock
-5. Click "+ Add SFX folder" and choose your SFX folder.
-6. Click "+ Add music folder" and choose your music folder.
+5. Click "+ Add SFX folders" and choose one or more folders.
+6. Click "+ Add music folders" and choose one or more folders.
    Sub-folders show up as a tree on the left (for example Pop, Whoosh, Riser).
    Click a folder to see its sounds. Space or "Preview" = listen.
    Double-click or "Add to timeline" = put it at the playhead.
@@ -31,19 +34,22 @@ HOW TO USE
 - Type a name: "whoosh", "blur", "dissolve", or one of your presets like "my sound".
 - Up / Down arrows = choose
 - Tab   = preview the sound
+- Ctrl + Enter = apply and keep Quick Drop open
 - Enter = apply
     SFX / song  -> at the playhead, on the first free audio track
-    Effect      -> on the selected clip (or the clip under the playhead)
-    Preset      -> your saved Premiere preset, all its effects and settings
+    Effect      -> on all selected clips (or the clip under the playhead)
+    Preset      -> on all selected clips, with its values and keyframes
+                   (Masks and input LUTs can't be copied: Quick Drop tells you.
+                   For those, drag the preset from the Effects panel.)
     Transition  -> on the edge of the selected clip nearest the playhead
 - Folders show up too: type "pop" and press Enter on the Pop folder to see all its sounds.
   Backspace = back out of the folder.
-- Ctrl + F = favourite.   Esc or click outside = close.   Ctrl + Z in Premiere = undo.
+- Click the star on a row (or Ctrl + F) = add to the Favourites tab.   Esc or click outside = close.   Ctrl + Z in Premiere = undo.
 
 ------------------------------------------------
 IF SOMETHING DOESN'T WORK
 ------------------------------------------------
-- Ctrl + Space does nothing: check the blue Quick Drop icon is near the clock.
+- Ctrl + Space does nothing: wait a few seconds after Premiere Pro opens, then check the blue Quick Drop icon is near the clock.
   If not, open Window > Extensions > Quick Drop once, it starts it again.
 - Settings show "Premiere Pro not connected": close Premiere Pro and open it again.
 - New preset or plugin missing: Settings > Scan effects.
