@@ -10,7 +10,7 @@ using Microsoft.Win32;
 
 static class Setup
 {
-    const string Version = "1.0.0";
+    const string Version = "1.1.0";
     static string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
     static string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
     static string extDir = Path.Combine(appData, @"Adobe\CEP\extensions\com.quickdrop");
@@ -126,7 +126,8 @@ static class Setup
             using (var k = Registry.CurrentUser.CreateSubKey(@"Software\Adobe\CSXS." + v))
                 k.SetValue("PlayerDebugMode", "1", RegistryValueKind.String);
 
-        using (var k = Registry.CurrentUser.CreateSubKey(RunKey)) k.SetValue("QuickDrop", "\"" + helperExe + "\"");
+        // Purane version Windows ke saath chalu hote the: ab Quick Drop sirf Premiere ke saath chalta hai
+        using (var k = Registry.CurrentUser.OpenSubKey(RunKey, true)) if (k != null) k.DeleteValue("QuickDrop", false);
         using (var k = Registry.CurrentUser.CreateSubKey(UninstKey))
         {
             k.SetValue("DisplayName", "Quick Drop for Premiere Pro");
@@ -137,14 +138,14 @@ static class Setup
             k.SetValue("NoModify", 1, RegistryValueKind.DWord);
             k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
         }
-        Process.Start(new ProcessStartInfo(helperExe) { UseShellExecute = true, WorkingDirectory = progDir });
 
         bool premiereOpen = Process.GetProcesses().Length > 0 && Array.Exists(Process.GetProcesses(),
             p => { try { return p.ProcessName.StartsWith("Adobe Premiere Pro"); } catch { return false; } });
+        if (premiereOpen) Process.Start(new ProcessStartInfo(helperExe) { UseShellExecute = true, WorkingDirectory = progDir });
         return "Installed!\n\n" +
                (premiereOpen ? "Premiere Pro is open: close it and open it again.\n" : "Now open Premiere Pro.\n") +
-               "Quick Drop settings open the first time. Add your SFX and music folders there.\n" +
-               "Then press Ctrl + Space on the timeline.";
+               "Quick Drop opens and closes together with Premiere Pro.\n\n" +
+               "Add your folders in Window > Extensions > Quick Drop,\nthen press Ctrl + Space on the timeline.";
     }
 
     static string DoUninstall()
