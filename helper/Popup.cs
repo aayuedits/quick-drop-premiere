@@ -11,16 +11,39 @@ using System.Windows.Forms;
 
 public static class Theme
 {
-    public static readonly Color Bg = Color.FromArgb(30, 30, 30), Bg2 = Color.FromArgb(40, 40, 40), Bg3 = Color.FromArgb(52, 52, 52),
-        Line = Color.FromArgb(58, 58, 58), Tx = Color.FromArgb(232, 232, 232), Tx2 = Color.FromArgb(168, 168, 168), Tx3 = Color.FromArgb(118, 118, 118),
-        Acc = Color.FromArgb(47, 140, 255), Sel = Color.FromArgb(29, 58, 92), Err = Color.FromArgb(255, 110, 110), Ok = Color.FromArgb(90, 200, 140),
-        Fx = Color.FromArgb(127, 178, 255), Tr = Color.FromArgb(190, 190, 190), Sfx = Color.FromArgb(95, 211, 154), Mus = Color.FromArgb(200, 155, 255),
+    public static readonly Color Bg = Color.FromArgb(24, 25, 30), Bg2 = Color.FromArgb(34, 36, 43), Bg3 = Color.FromArgb(48, 51, 61),
+        Line = Color.FromArgb(56, 59, 70), Tx = Color.FromArgb(240, 241, 245), Tx2 = Color.FromArgb(184, 188, 200), Tx3 = Color.FromArgb(138, 143, 158),
+        Acc = Color.FromArgb(47, 140, 255), Sel = Color.FromArgb(38, 66, 110), Err = Color.FromArgb(255, 110, 110), Ok = Color.FromArgb(90, 200, 140),
+        Fx = Color.FromArgb(127, 178, 255), Tr = Color.FromArgb(94, 214, 224), Sfx = Color.FromArgb(95, 211, 154), Mus = Color.FromArgb(200, 155, 255),
         Pre = Color.FromArgb(255, 170, 90), Fav = Color.FromArgb(255, 200, 87);
     public static readonly Font Ui = new Font("Segoe UI", 9.5f), UiBig = new Font("Segoe UI", 13f), UiSmall = new Font("Segoe UI", 8.25f), UiBold = new Font("Segoe UI Semibold", 9.5f);
 
     public static Color ColorOf(Item it)
     {
         switch (it.Type) { case "fx": return Fx; case "tr": return Tr; case "pre": return Pre; case "sfx": return Sfx; case "mus": return Mus; default: return it.Kind == "mus" ? Mus : Sfx; }
+    }
+
+    public static Color ChipColor(string key)
+    {
+        switch (key) { case "fx": return Fx; case "tr": return Tr; case "pre": return Pre; case "sfx": return Sfx; case "mus": return Mus; case "fav": return Fav; default: return Tx; }
+    }
+    public static Color Mix(Color a, Color b, double w) { return Color.FromArgb((int)(a.R + (b.R - a.R) * w), (int)(a.G + (b.G - a.G) * w), (int)(a.B + (b.B - a.B) * w)); }
+
+    [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr h, string app, string id);
+    public static void DarkScroll(Control c)
+    {
+        if (c.IsHandleCreated) SetWindowTheme(c.Handle, "DarkMode_Explorer", null);
+        c.HandleCreated += delegate { SetWindowTheme(c.Handle, "DarkMode_Explorer", null); };
+    }
+
+    /* star: bhara hua = favourite */
+    public static void DrawStar(Graphics g, Rectangle r, bool on, bool hot)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var pts = new PointF[10]; float cx = r.X + r.Width / 2f, cy = r.Y + r.Height / 2f + 0.5f;
+        for (int i = 0; i < 10; i++) { double a = -Math.PI / 2 + i * Math.PI / 5, rad = i % 2 == 0 ? 8.5 : 3.8; pts[i] = new PointF(cx + (float)(Math.Cos(a) * rad), cy + (float)(Math.Sin(a) * rad)); }
+        if (on) using (var b = new SolidBrush(Fav)) g.FillPolygon(b, pts);
+        else using (var p = new Pen(hot ? Fav : Tx3, 1.4f) { LineJoin = LineJoin.Round }) g.DrawPolygon(p, pts);
     }
 
     public static Icon AppIcon()
@@ -94,6 +117,31 @@ public static class Preview
     public static bool Toggle(string path) { if (Playing == path) { Stop(); return false; } Play(path); return true; }
 }
 
+/* gol, rangeen tab */
+public class Chip : Control
+{
+    public string Key; bool on, hot;
+    public bool On { get { return on; } set { on = value; Invalidate(); } }
+    public Chip(string key, string text)
+    {
+        Key = key; Text = text; Font = Theme.UiBold; Cursor = Cursors.Hand; Margin = new Padding(0, 0, 6, 0); BackColor = Theme.Bg;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true); SetStyle(ControlStyles.Selectable, false);
+        Size = new Size(TextRenderer.MeasureText(text, Font).Width + 18, 28);
+    }
+    protected override void OnMouseEnter(EventArgs e) { hot = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { hot = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var c = Theme.ChipColor(Key); var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.Clear(Theme.Bg);
+        using (var p = Theme.Round(new RectangleF(0.5f, 0.5f, Width - 2, Height - 2), 13))
+        {
+            using (var b = new SolidBrush(on ? c : Theme.Mix(Theme.Bg, c, hot ? 0.28 : 0.15))) g.FillPath(b, p);
+            if (!on) using (var pen = new Pen(Theme.Mix(Theme.Bg, c, 0.42))) g.DrawPath(pen, p);
+        }
+        TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, Width - 1, Height - 1), on ? Color.FromArgb(18, 19, 23) : Theme.Mix(c, Color.White, 0.25), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+    }
+}
+
 public class PopupForm : Form
 {
     readonly TextBox q = new TextBox();
@@ -112,39 +160,47 @@ public class PopupForm : Form
     public PopupForm()
     {
         FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = true; StartPosition = FormStartPosition.Manual;
-        BackColor = Theme.Bg; ForeColor = Theme.Tx; Font = Theme.Ui; Size = new Size(620, 452); KeyPreview = true;
+        BackColor = Theme.Bg; ForeColor = Theme.Tx; Font = Theme.Ui; Size = new Size(680, 486); KeyPreview = true;
         Padding = new Padding(1);
 
-        var top = new Panel { Dock = DockStyle.Top, Width = 618, Height = 50, BackColor = Theme.Bg };
+        var top = new Panel { Dock = DockStyle.Top, Width = 678, Height = 52, BackColor = Theme.Bg };
         var icon = new Label { Text = "⌕", Font = new Font("Segoe UI Symbol", 15f), ForeColor = Theme.Tx2, AutoSize = false, Size = new Size(30, 50), TextAlign = ContentAlignment.MiddleCenter, Location = new Point(8, 0) };
         scope.AutoSize = true; scope.Font = Theme.Ui; scope.BackColor = Theme.Sel; scope.ForeColor = Theme.Tx; scope.Padding = new Padding(8, 3, 8, 3); scope.Location = new Point(42, 14); scope.Visible = false; scope.Cursor = Cursors.Hand;
         scope.Click += delegate { ExitScope(); };
-        q.BorderStyle = BorderStyle.None; q.BackColor = Theme.Bg; q.ForeColor = Theme.Tx; q.Font = Theme.UiBig; q.Location = new Point(42, 13); q.Width = 520;
+        q.BorderStyle = BorderStyle.None; q.BackColor = Theme.Bg; q.ForeColor = Theme.Tx; q.Font = Theme.UiBig; q.Location = new Point(42, 13); q.Width = 580;
         q.TextChanged += delegate { Draw(); };
-        var esc = new Label { Text = "Esc", Font = Theme.UiSmall, ForeColor = Theme.Tx3, AutoSize = true, Location = new Point(580, 18), Anchor = AnchorStyles.Top | AnchorStyles.Right };
+        var esc = new Label { Text = "Esc", Font = Theme.UiSmall, ForeColor = Theme.Tx3, AutoSize = true, Location = new Point(640, 18), Anchor = AnchorStyles.Top | AnchorStyles.Right };
         top.Controls.AddRange(new Control[] { icon, scope, q, esc });
 
-        chips.Dock = DockStyle.Top; chips.Height = 38; chips.Padding = new Padding(12, 4, 8, 4); chips.BackColor = Theme.Bg; chips.WrapContents = false;
+        chips.Dock = DockStyle.Top; chips.Height = 42; chips.Padding = new Padding(12, 6, 8, 6); chips.BackColor = Theme.Bg; chips.WrapContents = false;
         for (int i = 0; i < ChipKeys.Length; i++)
         {
-            var c = new Label { Text = ChipNames[i], Tag = ChipKeys[i], AutoSize = true, Padding = new Padding(9, 3, 9, 4), Margin = new Padding(0, 2, 6, 0), Cursor = Cursors.Hand, Font = Theme.UiSmall };
-            c.Click += delegate (object s, EventArgs e) { SetFilter((string)((Label)s).Tag); };
+            var c = new Chip(ChipKeys[i], ChipNames[i]);
+            c.Click += delegate (object s, EventArgs e) { SetFilter(((Chip)s).Key); };
             chips.Controls.Add(c);
         }
 
         var sep1 = new Panel { Dock = DockStyle.Top, Height = 1, BackColor = Theme.Line };
-        var foot = new Panel { Dock = DockStyle.Bottom, Width = 618, Height = 36, BackColor = Theme.Bg };
-        var keys = new Label { Text = "Enter  apply     Tab  preview     Ctrl F  favourite     → open folder", Font = Theme.UiSmall, ForeColor = Theme.Tx3, AutoSize = true, Location = new Point(14, 11) };
-        msg.AutoSize = false; msg.TextAlign = ContentAlignment.MiddleRight; msg.Font = Theme.UiSmall; msg.Size = new Size(200, 36); msg.Location = new Point(320, 0); msg.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-        gear.Text = "⚙ Settings"; gear.Font = Theme.UiSmall; gear.ForeColor = Theme.Tx2; gear.AutoSize = true; gear.Location = new Point(530, 10); gear.Cursor = Cursors.Hand; gear.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        var foot = new Panel { Dock = DockStyle.Bottom, Width = 678, Height = 36, BackColor = Theme.Bg };
+        var keys = new Label { Text = "Enter  apply    Ctrl Enter  apply and stay    Tab  preview    ★  favourite", Font = Theme.UiSmall, ForeColor = Theme.Tx3, AutoSize = true, Location = new Point(14, 11) };
+        msg.AutoSize = false; msg.TextAlign = ContentAlignment.MiddleRight; msg.Font = Theme.UiSmall; msg.Size = new Size(190, 36); msg.Location = new Point(392, 0); msg.AutoEllipsis = true; msg.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        gear.Text = "⚙ Settings"; gear.Font = Theme.UiSmall; gear.ForeColor = Theme.Tx2; gear.AutoSize = true; gear.Location = new Point(592, 10); gear.Cursor = Cursors.Hand; gear.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         gear.Click += delegate { OpenSettings(); };
         foot.Controls.AddRange(new Control[] { keys, msg, gear });
         var sep2 = new Panel { Dock = DockStyle.Bottom, Height = 1, BackColor = Theme.Line };
 
         list.Dock = DockStyle.Fill; list.BorderStyle = BorderStyle.None; list.BackColor = Theme.Bg; list.ForeColor = Theme.Tx;
-        list.DrawMode = DrawMode.OwnerDrawFixed; list.ItemHeight = 34; list.IntegralHeight = false; list.Font = Theme.Ui;
+        list.DrawMode = DrawMode.OwnerDrawFixed; list.ItemHeight = 36; list.IntegralHeight = false; list.Font = Theme.Ui;
         list.DrawItem += DrawRow;
         list.MouseUp += ListClick;
+        list.MouseMove += delegate (object s, MouseEventArgs e)
+        {
+            int i = list.IndexFromPoint(e.Location); bool star = i >= 0 && i < shown.Count && Parts(shown[i], list.GetItemRectangle(i)).Star.Contains(e.Location);
+            int now = star ? i : -1; if (now == hotStar) return;
+            int was = hotStar; hotStar = now; list.Cursor = star ? Cursors.Hand : Cursors.Default;
+            foreach (int k in new[] { was, now }) if (k >= 0 && k < shown.Count) list.Invalidate(list.GetItemRectangle(k));
+        };
+        Theme.DarkScroll(list);
         var listWrap = new Panel { Dock = DockStyle.Fill, Padding = new Padding(6, 4, 6, 4), BackColor = Theme.Bg };
         listWrap.Controls.Add(list);
 
@@ -205,11 +261,7 @@ public class PopupForm : Form
 
     void PaintChips()
     {
-        foreach (Label c in chips.Controls)
-        {
-            bool on = (string)c.Tag == filter;
-            c.BackColor = on ? Theme.Tx : Theme.Bg2; c.ForeColor = on ? Color.FromArgb(20, 20, 20) : Theme.Tx2;
-        }
+        foreach (Chip c in chips.Controls) c.On = c.Key == filter;
     }
     void SetFilter(string f) { filter = f; PaintChips(); Draw(); q.Focus(); }
 
@@ -309,7 +361,7 @@ public class PopupForm : Form
         int x = r.X + 38;
         string name = it.Name;
         var nameSize = TextRenderer.MeasureText(g, name, Theme.Ui);
-        int maxName = r.Width - 260;
+        int maxName = r.Width - 330;
         TextRenderer.DrawText(g, name, it.Type == "dir" ? Theme.UiBold : Theme.Ui, new Rectangle(x, r.Y, Math.Min(nameSize.Width, maxName), r.Height), Theme.Tx, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
         x += Math.Min(nameSize.Width, maxName) + 8;
         if (!string.IsNullOrEmpty(it.Cat))
@@ -317,31 +369,49 @@ public class PopupForm : Form
             TextRenderer.DrawText(g, it.Cat, Theme.UiSmall, new Rectangle(x, r.Y, 150, r.Height), Theme.Tx3, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
             x += Math.Min(TextRenderer.MeasureText(g, it.Cat, Theme.UiSmall).Width, 150) + 8;
         }
-        if (Store.Fav.Contains(it.Id)) TextRenderer.DrawText(g, "★", Theme.UiSmall, new Point(x, r.Y + 9), Theme.Fav, TextFormatFlags.NoPadding);
-        string tag = it.Type == "dir" ? "Folder ›" : it.Tag;
-        var ts = TextRenderer.MeasureText(g, tag, Theme.UiSmall);
-        var tr = new Rectangle(r.Right - ts.Width - 24, r.Y + 8, ts.Width + 14, r.Height - 16);
-        using (var p = Theme.Round(tr, 8)) using (var b = new SolidBrush(Theme.Bg3)) g.FillPath(b, p);
-        TextRenderer.DrawText(g, tag, Theme.UiSmall, tr, Theme.Tx2, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        var pt = Parts(it, r);
+        using (var p = Theme.Round(pt.Tag, 9)) using (var b = new SolidBrush(Theme.Mix(sel ? Theme.Sel : Theme.Bg, col, 0.2))) g.FillPath(b, p);
+        TextRenderer.DrawText(g, TagOf(it), Theme.UiSmall, pt.Tag, Theme.Mix(col, Color.White, 0.2), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         if (it.IsAudio)
         {
             bool playing = Preview.Playing == it.Path;
-            TextRenderer.DrawText(g, playing ? "■" : "▶", Theme.UiSmall, new Rectangle(tr.X - 30, r.Y, 24, r.Height), playing ? Theme.Sfx : Theme.Tx2, TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
+            TextRenderer.DrawText(g, playing ? "■" : "▶", Theme.Ui, pt.Play, playing ? Theme.Sfx : Theme.Tx2, TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
         }
+        if (it.Type != "dir") Theme.DrawStar(g, pt.Star, Store.Fav.Contains(it.Id), hotStar == e.Index);
     }
 
-    int lastClick = -1;
+    /* row ke hisse: draw aur click dono yahi use karte hain */
+    struct RowParts { public Rectangle Star, Tag, Play; }
+    static string TagOf(Item it) { return it.Type == "dir" ? "Folder ›" : it.Tag; }
+    static RowParts Parts(Item it, Rectangle r)
+    {
+        int w = TextRenderer.MeasureText(TagOf(it), Theme.UiSmall).Width + 14;
+        var p = new RowParts { Star = new Rectangle(r.Right - 38, r.Y, 32, r.Height) };
+        p.Tag = new Rectangle(p.Star.X - w - 4, r.Y + 8, w, r.Height - 16);
+        p.Play = new Rectangle(p.Tag.X - 34, r.Y, 30, r.Height);
+        return p;
+    }
+
+    int hotStar = -1, lastClick = -1;
     void ListClick(object sender, MouseEventArgs e)
     {
         int i = list.IndexFromPoint(e.Location);
         if (i < 0 || i >= shown.Count) return;
-        var it = shown[i];
-        int tagLeft = list.Width - 24 - 90;
-        if (it.IsAudio && e.X > tagLeft - 40 && e.X < tagLeft + 10) { DoPreview(it); lastClick = -1; return; }
-        if (lastClick == i) { Apply(it); lastClick = -1; return; }
+        var it = shown[i]; var p = Parts(it, list.GetItemRectangle(i));
+        if (it.Type != "dir" && p.Star.Contains(e.Location)) { ToggleFav(it); lastClick = -1; q.Focus(); return; }
+        if (it.IsAudio && p.Play.Contains(e.Location)) { DoPreview(it); lastClick = -1; q.Focus(); return; }
+        if (lastClick == i) { Apply(it, (ModifierKeys & Keys.Control) != 0); lastClick = -1; return; }
         lastClick = i; q.Focus();
     }
 
+    void ToggleFav(Item it)
+    {
+        if (it == null || it.Type == "dir") return;
+        bool on = Store.ToggleFav(it);
+        if (filter == "fav") { int at = list.SelectedIndex; Draw(); if (shown.Count > 0) list.SelectedIndex = Math.Min(Math.Max(at, 0), shown.Count - 1); }
+        Say(on ? "Added to favourites" : "Removed from favourites", false);
+        list.Invalidate();
+    }
     Item Cur { get { int i = list.SelectedIndex; return i >= 0 && i < shown.Count ? shown[i] : null; } }
 
     void DoPreview(Item it)
@@ -358,17 +428,17 @@ public class PopupForm : Form
     }
     void ExitScope(bool redraw = true)
     {
-        scopeDir = null; scope.Visible = false; q.Left = 42; q.Width = 520;
+        scopeDir = null; scope.Visible = false; q.Left = 42; q.Width = 580;
         q.Text = ""; if (redraw) Draw(); q.Focus();
     }
 
-    void Apply(Item it)
+    void Apply(Item it, bool stay)
     {
         if (it == null || busy) return;
         if (it.Type == "dir") { EnterScope(it); return; }
         busy = true;
         string query = q.Text;
-        BackToPremiere();
+        if (stay) Say("Applying " + it.Name + "...", false); else BackToPremiere();
         ThreadPool.QueueUserWorkItem(delegate
         {
             string r;
@@ -381,10 +451,12 @@ public class PopupForm : Form
                 if (r.StartsWith("OK"))
                 {
                     Store.Remember(it);
+                    if (stay && Visible) { Say(r.StartsWith("OK:WARN:") ? "Applied, with a note" : "Applied " + it.Name, false); if (!r.StartsWith("OK:WARN:")) return; }
                     if (r.StartsWith("OK:WARN:")) Program.Balloon(r.Substring(8), false);
                     return;
                 }
                 string err = r.StartsWith("ERR:") ? r.Substring(4) : "Premiere Pro refused: " + r;
+                if (stay && Visible) { Say(err, true); return; }
                 ShowFor(premiere);
                 q.Text = query; q.SelectionStart = q.Text.Length;
                 Say(err, true);
@@ -399,13 +471,13 @@ public class PopupForm : Form
         if (k == Keys.Up) { if (list.SelectedIndex > 0) list.SelectedIndex--; return true; }
         if (k == Keys.PageDown) { list.SelectedIndex = Math.Min(shown.Count - 1, list.SelectedIndex + 8); return true; }
         if (k == Keys.PageUp) { list.SelectedIndex = Math.Max(0, list.SelectedIndex - 8); return true; }
-        if (k == Keys.Enter) { Apply(Cur); return true; }
+        if (k == Keys.Enter) { Apply(Cur, ctrl); return true; }
         if (k == Keys.Tab) { DoPreview(Cur); return true; }
         if (k == Keys.Escape) { if (scopeDir != null) ExitScope(); else BackToPremiere(); return true; }
         if (k == Keys.Space && ctrl) { BackToPremiere(); return true; }
         if (k == Keys.Back && scopeDir != null && q.Text.Length == 0) { ExitScope(); return true; }
         if (k == Keys.Right && Cur != null && Cur.Type == "dir" && q.SelectionStart == q.Text.Length) { EnterScope(Cur); return true; }
-        if (ctrl && k == Keys.F && Cur != null) { var it = Cur; bool on = Store.ToggleFav(it); Say(on ? "Added to favourites" : "Removed from favourites", false); list.Invalidate(); return true; }
+        if (ctrl && k == Keys.F) { ToggleFav(Cur); return true; }
         if (ctrl && k == Keys.Oemcomma) { OpenSettings(); return true; }
         if (ctrl && k >= Keys.D1 && k <= Keys.D7) { SetFilter(ChipKeys[k - Keys.D1]); return true; }
         return base.ProcessCmdKey(ref m, keyData);

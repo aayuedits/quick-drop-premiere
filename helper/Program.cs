@@ -1,4 +1,4 @@
-﻿// Quick Drop helper: shortcut sunta hai, apna (native) popup aur settings window dikhata hai,
+// Quick Drop helper: shortcut sunta hai, apna (native) popup aur settings window dikhata hai,
 // aur Premiere ke andar ke chhote Quick Drop bridge se effects / SFX lagwata hai.
 using System;
 using System.Diagnostics;
@@ -50,10 +50,14 @@ static class Program
         StartIpc();
         if (wantSettings) Popup.BeginInvoke((MethodInvoker)ShowSettings);
 
+        Lifetime.Start();
         Application.Run();
         Hotkey.Uninstall();
+        Tray.Visible = false;
         GC.KeepAlive(mutex);
     }
+
+    public static bool SettingsOpen { get { return settings != null && !settings.IsDisposed && settings.Visible; } }
 
     public static void ShowSettings()
     {
@@ -77,7 +81,7 @@ static class Program
 
     public static void Balloon(string text, bool warn)
     {
-        Tray.ShowBalloonTip(3500, "Quick Drop", text, warn ? ToolTipIcon.Warning : ToolTipIcon.Info);
+        Tray.ShowBalloonTip(7000, "Quick Drop", text, warn ? ToolTipIcon.Warning : ToolTipIcon.Info);
     }
 
     /* Premiere ke andar ka Quick Drop panel "settings kholo" bolta hai: chhota local listener */
@@ -107,6 +111,49 @@ static class Program
         });
         t.IsBackground = true;
         t.Start();
+    }
+}
+
+/* Quick Drop sirf Premiere ke saath chalta hai: Premiere band hua to ye bhi band.
+   (Chalu karne ka kaam Premiere ke andar ka bridge karta hai.) */
+static class Lifetime
+{
+    static System.Windows.Forms.Timer timer;
+    static Process premiere;
+    static bool seen;
+    static int missing;
+
+    public static void Start()
+    {
+        timer = new System.Windows.Forms.Timer { Interval = 1000 };
+        timer.Tick += delegate { Check(); };
+        timer.Start();
+    }
+
+    static bool Running()
+    {
+        if (premiere != null)
+        {
+            try { if (!premiere.HasExited) return true; } catch { }
+            premiere.Dispose(); premiere = null;
+        }
+        foreach (var p in Process.GetProcesses())
+        {
+            bool yes = false;
+            try { yes = premiere == null && p.ProcessName.StartsWith("Adobe Premiere Pro", StringComparison.OrdinalIgnoreCase) && !p.HasExited; } catch { }
+            if (yes) premiere = p; else p.Dispose();
+        }
+        return premiere != null;
+    }
+
+    static void Check()
+    {
+        if (Running()) { seen = true; missing = 0; return; }
+        /* Premiere ke bina sirf settings kholi ho to window band hone tak ruko */
+        if (!seen && Program.SettingsOpen) { missing = 0; return; }
+        if (++missing < 2) return;
+        timer.Stop();
+        Application.Exit();
     }
 }
 

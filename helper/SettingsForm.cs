@@ -25,8 +25,8 @@ public class SettingsForm : Form
         /* ---- upar ki patti ---- */
         var top = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 52, Padding = new Padding(12, 10, 12, 6), BackColor = Theme.Bg, WrapContents = false };
         var title = new Label { Text = "Quick Drop", Font = new Font("Segoe UI Semibold", 12.5f), ForeColor = Theme.Tx, AutoSize = true, Margin = new Padding(0, 4, 18, 0) };
-        var addSfx = Btn("+ Add SFX folder", true); addSfx.Click += delegate { AddFolder("sfx"); };
-        var addMus = Btn("+ Add music folder", false); addMus.Click += delegate { AddFolder("music"); };
+        var addSfx = Btn("+ Add SFX folders", true, Theme.Sfx); addSfx.Click += delegate { AddFolder("sfx"); };
+        var addMus = Btn("+ Add music folders", true, Theme.Mus); addMus.Click += delegate { AddFolder("music"); };
         var remove = Btn("Remove folder", false); remove.Click += delegate { RemoveFolder(); };
         var gap = new Label { AutoSize = false, Width = 18 };
         var hkLabel = new Label { Text = "Shortcut", ForeColor = Theme.Tx2, AutoSize = true, Margin = new Padding(0, 7, 6, 0) };
@@ -46,7 +46,10 @@ public class SettingsForm : Form
 
         /* ---- baayein: folder tree ---- */
         tree.Dock = DockStyle.Fill; tree.BackColor = Theme.Bg; tree.ForeColor = Theme.Tx; tree.BorderStyle = BorderStyle.None; tree.Font = Theme.Ui;
-        tree.FullRowSelect = true; tree.ShowLines = false; tree.HideSelection = false; tree.ItemHeight = 26; tree.Indent = 16; tree.ShowRootLines = true;
+        tree.FullRowSelect = true; tree.ShowLines = false; tree.HideSelection = false; tree.ItemHeight = 30; tree.Indent = 18; tree.ShowRootLines = true; tree.ShowNodeToolTips = true; tree.ShowPlusMinus = false;
+        tree.DrawMode = TreeViewDrawMode.OwnerDrawAll; tree.DrawNode += DrawNode; Theme.DarkScroll(tree); Theme.DarkScroll(files);
+        tree.BeforeSelect += (s, e) => { if (Info(e.Node) == null || Info(e.Node).Key == null) e.Cancel = true; };
+        tree.NodeMouseClick += TreeClick;
         tree.AfterSelect += delegate { SelectNode(tree.SelectedNode); };
 
         /* ---- daayein: sounds ---- */
@@ -61,6 +64,7 @@ public class SettingsForm : Form
 
         files.Dock = DockStyle.Fill; files.View = View.Details; files.FullRowSelect = true; files.BorderStyle = BorderStyle.None; files.HeaderStyle = ColumnHeaderStyle.Nonclickable;
         files.BackColor = Theme.Bg; files.ForeColor = Theme.Tx; files.Font = Theme.Ui; files.MultiSelect = false; files.OwnerDraw = true;
+        files.SmallImageList = new ImageList { ImageSize = new Size(1, 28) };   // thodi oonchi rows
         files.Columns.Add("Sound", 380); files.Columns.Add("Folder", 220); files.Columns.Add("Type", 70);
         files.DrawColumnHeader += (s, e) =>
         {
@@ -91,10 +95,10 @@ public class SettingsForm : Form
             if (e.KeyCode == Keys.Space) { PreviewSel(); e.Handled = true; e.SuppressKeyPress = true; }
             if (e.KeyCode == Keys.Enter) { AddSel(); e.Handled = true; }
         };
-        files.Resize += delegate { if (files.Columns.Count == 3) files.Columns[0].Width = Math.Max(200, files.ClientSize.Width - 300); };
+        files.Resize += delegate { FitColumns(); };
 
         empty.Dock = DockStyle.Fill; empty.TextAlign = ContentAlignment.MiddleCenter; empty.ForeColor = Theme.Tx2; empty.Font = new Font("Segoe UI", 11f);
-        empty.Text = "Add your sound library\n\nClick  + Add SFX folder  or  + Add music folder  above.\nSub-folders (Pop, Whoosh, Riser...) show up on the left.";
+        empty.Text = "Add your sound library\n\nClick  + Add SFX folders  or  + Add music folders  above.\nYou can pick several folders at once, and add more any time.\nThey all show up on the left, with their sub-folders.";
         right.Controls.Add(files); right.Controls.Add(empty); right.Controls.Add(bar);
 
         var split = new SplitContainer { Dock = DockStyle.Fill, SplitterDistance = 280, BackColor = Theme.Line, SplitterWidth = 1, FixedPanel = FixedPanel.Panel1 };
@@ -119,6 +123,10 @@ public class SettingsForm : Form
         SendMessage(find.Handle, 0x1501, (IntPtr)1, "Filter sounds...");   // hint text
     }
 
+    static Button Btn(string text, bool primary, Color c)
+    {
+        var b = Btn(text, primary); b.BackColor = c; b.ForeColor = Color.FromArgb(18, 19, 23); b.Font = Theme.UiBold; return b;
+    }
     static Button Btn(string text, bool primary)
     {
         var b = new Button { Text = text, AutoSize = true, FlatStyle = FlatStyle.Flat, Height = 30, Margin = new Padding(0, 0, 8, 0), Padding = new Padding(6, 0, 6, 0), Cursor = Cursors.Hand,
@@ -156,7 +164,8 @@ public class SettingsForm : Form
         TreeNode toSelect = null;
         foreach (var grp in new[] { new[] { "sfx", "SFX" }, new[] { "music", "MUSIC" } })
         {
-            var head = new TreeNode(grp[1]) { ForeColor = Theme.Tx3, NodeFont = Theme.UiSmall, Tag = null };
+            int groupTotal = lib.Count(x => x.IsAudio && x.Type == (grp[0] == "sfx" ? "sfx" : "mus"));
+            var head = new TreeNode(grp[1]) { Tag = new NodeInfo { Name = grp[1], Count = groupTotal, Head = grp[0], Type = grp[0] } };
             for (int r = 0; r < Store.Folders.Count; r++)
             {
                 var f = Store.Folders[r];
@@ -164,28 +173,27 @@ public class SettingsForm : Form
                 string name = System.IO.Path.GetFileName(f.Path.TrimEnd('\\')); if (string.IsNullOrEmpty(name)) name = f.Path;
                 int total = lib.Count(x => x.IsAudio && x.Root == r);
                 bool exists = System.IO.Directory.Exists(f.Path);
-                var rootNode = new TreeNode(name + (exists ? "   " + total : "   (folder not found)")) { Tag = r + "|", ForeColor = exists ? Theme.Tx : Theme.Err, ToolTipText = f.Path };
+                var rootNode = new TreeNode(name) { Tag = new NodeInfo { Key = r + "|", Name = name, Count = total, Type = grp[0], Root = true, Missing = !exists }, ToolTipText = exists ? f.Path : f.Path + "  (folder not found)" };
                 var dirs = lib.Where(x => x.Type == "dir" && x.Root == r).OrderBy(x => x.Dir, StringComparer.OrdinalIgnoreCase).ToList();
                 var map = new Dictionary<string, TreeNode> { { "", rootNode } };
                 foreach (var d in dirs)
                 {
                     string parentDir = d.Dir.Contains("\\") ? d.Dir.Substring(0, d.Dir.LastIndexOf('\\')) : "";
                     TreeNode parent; if (!map.TryGetValue(parentDir, out parent)) parent = rootNode;
-                    var n = new TreeNode(d.Name + "   " + d.Count) { Tag = r + "|" + d.Dir, ForeColor = Theme.Tx };
+                    var n = new TreeNode(d.Name) { Tag = new NodeInfo { Key = r + "|" + d.Dir, Name = d.Name, Count = d.Count, Type = grp[0] } };
                     parent.Nodes.Add(n); map[d.Dir] = n;
                 }
                 head.Nodes.Add(rootNode);
-                if (expanded.Contains(r + "|") || selRoot < 0) rootNode.Expand();
-                foreach (var kv in map) if (expanded.Contains(r + "|" + kv.Key)) kv.Value.Expand();
-                foreach (var kv in map) if ((string)kv.Value.Tag == selKey) toSelect = kv.Value;
+                if (selRoot < 0 && Store.Folders.Count <= 2) rootNode.Expand();
+                foreach (var kv in map) { if (expanded.Contains(Info(kv.Value).Key)) kv.Value.Expand(); if (Info(kv.Value).Key == selKey) toSelect = kv.Value; }
             }
-            if (head.Nodes.Count == 0) head.Nodes.Add(new TreeNode("No " + (grp[0] == "sfx" ? "SFX" : "music") + " folder yet") { ForeColor = Theme.Tx3, Tag = null });
+            if (head.Nodes.Count == 0) head.Nodes.Add(new TreeNode("") { Tag = new NodeInfo { Name = "No folders yet", Type = grp[0] } });
             tree.Nodes.Add(head); head.Expand();
         }
         if (toSelect == null)
             foreach (TreeNode h in tree.Nodes)
             {
-                foreach (TreeNode n in h.Nodes) if (n.Tag != null) { toSelect = n; break; }
+                foreach (TreeNode n in h.Nodes) if (Info(n).Key != null) { toSelect = n; break; }
                 if (toSelect != null) break;
             }
         tree.EndUpdate();
@@ -194,13 +202,69 @@ public class SettingsForm : Form
     }
     static void Collect(TreeNodeCollection nodes, HashSet<string> set)
     {
-        foreach (TreeNode n in nodes) { if (n.IsExpanded && n.Tag is string) set.Add((string)n.Tag); Collect(n.Nodes, set); }
+        foreach (TreeNode n in nodes) { if (n.IsExpanded && Info(n).Key != null) set.Add(Info(n).Key); Collect(n.Nodes, set); }
+    }
+
+    class NodeInfo { public string Key, Name, Type, Head; public int Count; public bool Root, Missing; }
+    static NodeInfo Info(TreeNode n) { return n == null ? null : n.Tag as NodeInfo; }
+    /* teeno columns milke poori chaudai bharein: na safed khaali jagah, na neeche scrollbar */
+    void FitColumns()
+    {
+        if (files.IsDisposed || files.Columns.Count != 3) return;
+        int w = files.ClientSize.Width, first = Math.Max(200, w - 290);
+        files.Columns[0].Width = first; files.Columns[2].Width = Math.Max(70, w - first - 220);
+    }
+
+    static Rectangle AddRect(TreeView t, Rectangle row) { return new Rectangle(t.ClientSize.Width - 62, row.Y + 4, 54, row.Height - 8); }
+
+    void DrawNode(object sender, DrawTreeNodeEventArgs e)
+    {
+        var n = Info(e.Node); if (n == null || e.Bounds.Height == 0) return;
+        var g = e.Graphics; var r = new Rectangle(0, e.Bounds.Y, tree.ClientSize.Width, e.Bounds.Height);
+        var col = n.Type == "music" ? Theme.Mus : Theme.Sfx;
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using (var b = new SolidBrush(Theme.Bg)) g.FillRectangle(b, r);
+        if (n.Head != null)
+        {
+            TextRenderer.DrawText(g, n.Name, Theme.UiBold, new Rectangle(8, r.Y, 90, r.Height), col, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
+            var ar = AddRect(tree, r);
+            using (var p = Theme.Round(ar, 10)) using (var b = new SolidBrush(Theme.Mix(Theme.Bg, col, 0.2))) g.FillPath(b, p);
+            TextRenderer.DrawText(g, "+ Add", Theme.UiSmall, ar, Theme.Mix(col, Color.White, 0.25), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            return;
+        }
+        bool sel = e.Node.IsSelected;
+        if (sel) using (var p = Theme.Round(new RectangleF(2, r.Y + 1, r.Width - 6, r.Height - 2), 6)) using (var b = new SolidBrush(Theme.Sel)) g.FillPath(b, p);
+        int x = 8 + (e.Node.Level - 1) * 16;
+        if (n.Key == null) { TextRenderer.DrawText(g, n.Name, Theme.Ui, new Rectangle(x + 18, r.Y, r.Width, r.Height), Theme.Tx3, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding); return; }
+        if (e.Node.Nodes.Count > 0) TextRenderer.DrawText(g, e.Node.IsExpanded ? "▾" : "▸", Theme.Ui, new Rectangle(x - 2, r.Y, 18, r.Height), Theme.Tx2, TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
+        Theme.DrawIcon(g, new Item { Type = "dir" }, new Rectangle(x + 17, r.Y + 7, 17, 16), n.Missing ? Theme.Err : col);
+        string cnt = n.Missing ? "not found" : n.Count.ToString("N0");
+        int cw = TextRenderer.MeasureText(cnt, Theme.UiSmall).Width;
+        TextRenderer.DrawText(g, cnt, Theme.UiSmall, new Rectangle(r.Width - cw - 10, r.Y, cw, r.Height), n.Missing ? Theme.Err : Theme.Tx3, TextFormatFlags.VerticalCenter | TextFormatFlags.Right);
+        TextRenderer.DrawText(g, n.Name, n.Root ? Theme.UiBold : Theme.Ui, new Rectangle(x + 40, r.Y, r.Width - x - 54 - cw, r.Height), Theme.Tx, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.Left | TextFormatFlags.NoPadding);
+    }
+
+    void TreeClick(object sender, TreeNodeMouseClickEventArgs e)
+    {
+        var n = Info(e.Node); if (n == null) return;
+        if (n.Head != null) { if (e.X >= tree.ClientSize.Width - 64) AddFolder(n.Head); return; }
+        if (n.Key == null) return;
+        if (e.Button == MouseButtons.Right && n.Root)
+        {
+            tree.SelectedNode = e.Node;
+            var m = new ContextMenuStrip(); string path = Store.Folders[int.Parse(n.Key.Split((char)124)[0])].Path;
+            m.Items.Add("Open in File Explorer", null, delegate { try { System.Diagnostics.Process.Start("explorer.exe", "\"" + path + "\""); } catch { } });
+            m.Items.Add("Remove from Quick Drop", null, delegate { RemoveFolder(); });
+            m.Show(tree, e.Location); return;
+        }
+        int x = 8 + (e.Node.Level - 1) * 16;
+        if (e.Button == MouseButtons.Left && e.Node.Nodes.Count > 0 && e.X >= x - 4 && e.X < x + 17) e.Node.Toggle();
     }
 
     void SelectNode(TreeNode n)
     {
-        if (n == null || !(n.Tag is string)) { selRoot = Store.Folders.Count == 0 ? -1 : selRoot; ShowFiles(); return; }
-        var key = (string)n.Tag; int bar = key.IndexOf('|');
+        if (n == null || Info(n).Key == null) { selRoot = Store.Folders.Count == 0 ? -1 : selRoot; ShowFiles(); return; }
+        var key = Info(n).Key; int bar = key.IndexOf('|');
         selRoot = int.Parse(key.Substring(0, bar)); selDir = key.Substring(bar + 1);
         ShowFiles();
     }
@@ -226,7 +290,7 @@ public class SettingsForm : Form
             files.Items.Add(li);
         }
         files.EndUpdate();
-        if (files.Columns.Count == 3) files.Columns[0].Width = Math.Max(200, files.ClientSize.Width - 300);
+        FitColumns(); if (IsHandleCreated) BeginInvoke((MethodInvoker)FitColumns);
     }
 
     Item SelItem { get { return files.SelectedItems.Count > 0 ? (Item)files.SelectedItems[0].Tag : null; } }
@@ -250,17 +314,23 @@ public class SettingsForm : Form
     /* ---------- folders ---------- */
     void AddFolder(string type)
     {
-        string p = FolderPicker.Pick(Handle, type == "music" ? "Choose your music folder" : "Choose your SFX folder");
-        if (p == null) return;
-        p = p.TrimEnd('\\');
-        if (Store.Folders.Any(x => string.Equals(x.Path, p, StringComparison.OrdinalIgnoreCase))) { Status("This folder is already added"); return; }
-        Store.Folders.Add(new LibFolder { Path = p, Type = type });
+        var picked = FolderPicker.Pick(Handle, type == "music" ? "Choose your music folders (hold Ctrl to pick several)" : "Choose your SFX folders (hold Ctrl to pick several)");
+        if (picked.Count == 0) return;
+        int added = 0; string skipped = null;
+        foreach (var raw in picked)
+        {
+            string p = raw.TrimEnd('\\');
+            var inside = Store.Folders.FirstOrDefault(x => x.Type == type && (p + "\\").StartsWith(x.Path.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase));
+            if (inside != null) { skipped = System.IO.Path.GetFileName(p) + " is already included"; continue; }
+            Store.Folders.Add(new LibFolder { Path = p, Type = type }); added++;
+            selRoot = Store.Folders.Count - 1; selDir = "";
+        }
+        if (added == 0) { Status(skipped); return; }
         Store.SaveConfig();
-        selRoot = Store.Folders.Count - 1; selDir = "";
-        Status("Reading " + System.IO.Path.GetFileName(p) + "...");
-        ThreadPool.QueueUserWorkItem(delegate { Store.ScanLibrary(); BeginInvoke((MethodInvoker)delegate { Status((type == "music" ? "Music" : "SFX") + " folder added"); }); });
-    }
-    void RemoveFolder()
+        Status("Reading folders...");
+        string done = (type == "music" ? "Music" : "SFX") + (added == 1 ? " folder added" : " folders added: " + added) + (skipped != null ? ". " + skipped : "");
+        ThreadPool.QueueUserWorkItem(delegate { Store.ScanLibrary(); BeginInvoke((MethodInvoker)delegate { Status(done); }); });
+    }    void RemoveFolder()
     {
         if (selRoot < 0 || selRoot >= Store.Folders.Count) { Status("Select a folder on the left first"); return; }
         var f = Store.Folders[selRoot];
@@ -287,7 +357,7 @@ public class SettingsForm : Form
 public static class FolderPicker
 {
     [ComImport, Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")] class FileOpenDialogRCW { }
-    [ComImport, Guid("42f85136-db7e-439c-85f1-e4075d135fc8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    [ComImport, Guid("d57c7288-d4ad-4768-be02-9d969532d960"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IFileDialog
     {
         [PreserveSig] int Show(IntPtr parent);
@@ -300,6 +370,14 @@ public static class FolderPicker
         void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string t); void GetResult(out IShellItem si);
         void AddPlace(IShellItem si, int fdap); void SetDefaultExtension([MarshalAs(UnmanagedType.LPWStr)] string e);
         void Close(int hr); void SetClientGuid(ref Guid g); void ClearClientData(); void SetFilter(IntPtr f);
+        void GetResults(out IShellItemArray items);   // IFileOpenDialog
+    }
+    [ComImport, Guid("B63EA76D-1F85-456F-A19C-48159EFA858B"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellItemArray
+    {
+        void BindToHandler(IntPtr pbc, ref Guid bhid, ref Guid riid, out IntPtr ppv); void GetPropertyStore(int flags, ref Guid riid, out IntPtr ppv);
+        void GetPropertyDescriptionList(IntPtr key, ref Guid riid, out IntPtr ppv); void GetAttributes(int flags, uint mask, out uint attrs);
+        void GetCount(out uint n); void GetItemAt(uint i, out IShellItem si);
     }
     [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IShellItem
@@ -309,22 +387,24 @@ public static class FolderPicker
         void GetAttributes(uint mask, out uint attrs); void Compare(IShellItem si, uint hint, out int order);
     }
 
-    public static string Pick(IntPtr owner, string title)
+    public static List<string> Pick(IntPtr owner, string title)
     {
+        var res = new List<string>();
         try
         {
             var dlg = (IFileDialog)new FileOpenDialogRCW();
-            dlg.SetOptions(0x20 | 0x40 | 0x800);  // pick folders, file system only, path must exist
+            dlg.SetOptions(0x20 | 0x40 | 0x800 | 0x200);  // pick folders, file system only, path must exist, several at once
             dlg.SetTitle(title);
-            if (dlg.Show(owner) != 0) return null;
-            IShellItem si; dlg.GetResult(out si);
-            string path; si.GetDisplayName(0x80058000, out path);
-            return path;
+            if (dlg.Show(owner) != 0) return res;
+            IShellItemArray all; dlg.GetResults(out all); uint n; all.GetCount(out n);
+            for (uint i = 0; i < n; i++) { IShellItem si; all.GetItemAt(i, out si); string path; si.GetDisplayName(0x80058000, out path); res.Add(path); }
+            return res;
         }
         catch
         {
             using (var f = new FolderBrowserDialog { Description = title, ShowNewFolderButton = false })
-                return f.ShowDialog() == DialogResult.OK ? f.SelectedPath : null;
+                if (f.ShowDialog() == DialogResult.OK) res.Add(f.SelectedPath);
+            return res;
         }
     }
 }

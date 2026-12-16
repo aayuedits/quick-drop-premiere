@@ -1,4 +1,4 @@
-// Quick Drop data: settings, library (SFX/music), Premiere effects list, tumhare presets, favourites.
+﻿// Quick Drop data: settings, library (SFX/music), Premiere effects list, tumhare presets, favourites.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -149,6 +149,7 @@ public static class Store
         {
             var items = new List<Item>();
             var dirs = new Dictionary<string, Item>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             for (int r = 0; r < Folders.Count; r++)
             {
                 var root = Folders[r];
@@ -158,6 +159,7 @@ public static class Store
                 if (string.IsNullOrEmpty(rootName)) rootName = root.Path;
                 Walk(root.Path, delegate (string file, string dir)
                 {
+                    if (!seen.Add(file)) return;
                     string rel = dir.Length > root.Path.TrimEnd('\\').Length ? dir.Substring(root.Path.TrimEnd('\\').Length + 1) : "";
                     string name = System.IO.Path.GetFileNameWithoutExtension(file);
                     items.Add(new Item { Id = "f:" + file, Name = name, Lower = name.ToLowerInvariant(), Type = t, Path = file, Root = r, Dir = rel,
@@ -249,6 +251,29 @@ public static class Store
         return best;
     }
 
+    /* Premiere ke apne inbuilt presets (PiP, Blur, Bevel Edges, Solarize) */
+    static List<Item> factory;
+    static List<Item> LoadFactory()
+    {
+        var none = new List<Item>();
+        try
+        {
+            string adobe = System.IO.Path.Combine(Environment.GetEnvironmentVariable("ProgramW6432") ?? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Adobe");
+            foreach (var dir in Directory.GetDirectories(adobe, "Adobe Premiere Pro*").OrderByDescending(x => x))
+            {
+                string d = System.IO.Path.Combine(dir, @"LocalizedPresets\en_US\Effect Presets");
+                if (!File.Exists(System.IO.Path.Combine(d, "Factory Presets.prfpset"))) continue;
+                var list = new List<Item>();
+                foreach (var n in new[] { "Factory Presets.prfpset", "Lumetri Presets.prfpset" })
+                    try { list.AddRange(ParsePresets(File.ReadAllText(System.IO.Path.Combine(d, n)))); } catch { }
+                foreach (var it in list) { it.Id = "b:" + it.Id; it.Cat = "Premiere  ·  " + it.Cat; }
+                return list;
+            }
+        }
+        catch { }
+        return none;
+    }
+
     public static void LoadPresets()
     {
         try
@@ -258,6 +283,9 @@ public static class Store
             var t = File.GetLastWriteTimeUtc(f);
             if (f == presetsFile && t == presetsTime) return;
             var list = ParsePresets(File.ReadAllText(f));
+            if (factory == null) factory = LoadFactory();
+            var have = new HashSet<string>(list.Select(x => x.Id));
+            list.AddRange(factory.Where(x => have.Add(x.Id)));
             Presets = list; presetsFile = f; presetsTime = t; Fire();
         }
         catch { }
@@ -266,6 +294,8 @@ public static class Store
     class Obj { public string Tag, Cls, Body; }
     static readonly Regex TopRx = new Regex("^\\t<(\\w+) ObjectID=\"(\\d+)\"(?: ClassID=\"([^\"]+)\")?[^>]*>(.*?)^\\t</\\1>", RegexOptions.Multiline | RegexOptions.Singleline);
     static readonly Regex RefRx = new Regex("<(?:Item|FilterPreset|Param) Index=\"(\\d+)\" ObjectRef=\"(\\d+)\"/>");
+    static readonly Regex ParamRx = new Regex("<Param Index=\"(\\d+)\" ObjectRef=\"(\\d+)\"/>");
+    static readonly Regex PresetRefRx = new Regex("<FilterPreset (?:Index=\"\\d+\" )?ObjectRef=\"(\\d+)\"/>");   // purane format mein Index nahi hota
     const string PresetClass = "025f59ac-1f29-42c0-9897-ada1059bd547";
 
     static string Tag1(string body, string tag)
@@ -276,6 +306,7 @@ public static class Store
 
     public static List<Item> ParsePresets(string xml)
     {
+        var pool = new Dictionary<string, string>();   // same data in many presets: keep one copy
         var objs = new Dictionary<string, Obj>();
         foreach (Match m in TopRx.Matches(xml))
             objs[m.Groups[2].Value] = new Obj { Tag = m.Groups[1].Value, Cls = m.Groups[3].Value.ToLowerInvariant(), Body = m.Groups[4].Value };
@@ -296,25 +327,40 @@ public static class Store
             if (name.Length == 0 || !dm.Success || !objs.TryGetValue(dm.Groups[1].Value, out fpi) || fpi.Tag != "FilterPresetItem") continue;
 
             var filters = new List<Dictionary<string, object>>();
-            foreach (Match r in RefRx.Matches(fpi.Body))
+            foreach (Match r in PresetRefRx.Matches(fpi.Body))
             {
-                Obj fp; if (!objs.TryGetValue(r.Groups[2].Value, out fp)) continue;
+                Obj fp; if (!objs.TryGetValue(r.Groups[1].Value, out fp)) continue;
                 var cm = Regex.Match(fp.Body, "<Component ObjectRef=\"(\\d+)\"/>");
                 Obj comp; if (!cm.Success || !objs.TryGetValue(cm.Groups[1].Value, out comp)) continue;
                 string kind = comp.Tag.StartsWith("Audio") ? "a" : "v";
                 var ps = new List<Dictionary<string, object>>();
-                foreach (Match pr in RefRx.Matches(comp.Body))
+                int count = 0; string embedded = null; bool lumetri = (Tag1(fp.Body, "FilterMatchName") ?? "") == "AE.ADBE Lumetri";
+                foreach (Match pr in ParamRx.Matches(comp.Body))
                 {
-                    Obj p; if (!objs.TryGetValue(pr.Groups[2].Value, out p)) continue;
-                    if (Tag1(p.Body, "IsTimeVarying") == "true") { }  // keyframes: sirf pehli value lagate hain
-                    var val = ParseValue(Tag1(p.Body, "StartKeyframe"), Tag1(p.Body, "ParameterControlType"));
+                    Obj p; count++; if (!objs.TryGetValue(pr.Groups[2].Value, out p)) continue;
+                    string ctl = Tag1(p.Body, "ParameterControlType"), keys = Tag1(p.Body, "IsTimeVarying") == "true" ? Tag1(p.Body, "Keyframes") : null;
+                    Dictionary<string, object> val;
+                    if (!string.IsNullOrEmpty(keys) && ctl != "5") val = new Dictionary<string, object> { { "kf", keys } };
+                    else if (p.Tag.StartsWith("Arb"))
+                    {
+                        // plugin ka apna private data (Lumetri curves waghera); "/v4=" = khaali
+                        var bm = Regex.Match(p.Body, "<StartKeyframeValue[^>]*>([^<]*)<");
+                        if (!bm.Success || bm.Groups[1].Value.Length < 12) continue;
+                        if (lumetri && (Tag1(p.Body, "Name") ?? "") == "Embedded LUTs" || bm.Groups[1].Value.Length > 400000) { embedded = bm.Groups[1].Value; if (lumetri) continue; }
+                        val = new Dictionary<string, object> { { "t", "x" }, { "v", bm.Groups[1].Value.Length > 60000 ? "" : Intern(pool, bm.Groups[1].Value) } };   // bada LUT data Premiere ke script channel ko atka deta hai:   // base64
+                    }
+                    else val = ParseValue(Tag1(p.Body, "StartKeyframe"), ctl);
                     if (val == null) continue;
                     val["i"] = int.Parse(pr.Groups[1].Value);
                     val["n"] = Tag1(p.Body, "Name") ?? "";
                     ps.Add(val);
                 }
+                if (embedded != null && lumetri && !Luts.Relink(embedded, ps)) ps.Add(new Dictionary<string, object> { { "t", "x" }, { "v", "" }, { "i", 0 }, { "n", "" } });
+                string inputLut = lumetri ? Luts.InputLut(ps) : null;
                 filters.Add(new Dictionary<string, object> {
-                    { "k", kind }, { "d", Tag1(comp.Body, "DisplayName") ?? "" }, { "m", Tag1(fp.Body, "FilterMatchName") ?? "" }, { "p", ps } });
+                    { "k", kind }, { "d", Tag1(comp.Body, "DisplayName") ?? "" }, { "m", Tag1(fp.Body, "FilterMatchName") ?? "" },
+                    { "ty", int.Parse(Tag1(fp.Body, "Type") ?? "0") },                 // 0 scale, 1 anchor to in point, 2 anchor to out point
+                    { "a", Tag1(fp.Body, "AnchorInPoint") ?? "0" }, { "o", Tag1(fp.Body, "AnchorOutPoint") ?? "0" }, { "c", count }, { "p", ps }, { "w", inputLut ?? "" }, { "x", comp.Body.Contains("<SubComponent ") } });   // x: effect par mask hai
             }
             if (filters.Count == 0) continue;
 
@@ -334,6 +380,8 @@ public static class Store
         }
         return list;
     }
+
+    static string Intern(Dictionary<string, string> pool, string s) { string o; if (pool.TryGetValue(s, out o)) return o; pool[s] = s; return s; }
 
     static Dictionary<string, object> ParseValue(string startKey, string ctl)
     {
@@ -367,6 +415,81 @@ public static class Store
         var r = new List<Item>(Effects.Count + Library.Count + Presets.Count);
         r.AddRange(Presets); r.AddRange(Effects); r.AddRange(Library);
         return r;
+    }
+}
+
+/* Lumetri presets apni LUT files apne andar rakhte hain. Scripting se wo data nahi bheja ja sakta,
+   isliye use .cube file bana ke effect ko usi file se jodte hain (asli file PC pe ho ya na ho). */
+public static class Luts
+{
+    static readonly System.Text.Encoding Raw = System.Text.Encoding.GetEncoding(28591);   // byte = char, kuch nahi badalta
+
+    public static bool Relink(string embeddedB64, List<Dictionary<string, object>> ps)
+    {
+        try
+        {
+            var look = ps.FirstOrDefault(p => p.ContainsKey("t") && (string)p["t"] == "x" && Raw.GetString(Head((string)p["v"])).StartsWith("<Lumetri>"));
+            if (look == null) return false;
+            string xml = Raw.GetString(Convert.FromBase64String((string)look["v"]));
+            var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (Match m in Regex.Matches(xml, "<embeddedlut>\\s*<hash>([0-9A-Fa-f]{32})</hash>\\s*<filename>(.*?)</filename>", RegexOptions.Singleline)) names[m.Groups[1].Value] = m.Groups[2].Value;
+
+            var data = Convert.FromBase64String(embeddedB64); int at = 0, done = 0;
+            var moved = new Dictionary<string, string>();   // purana path -> naya path
+            while (at + 20 <= data.Length)
+            {
+                string hash = BitConverter.ToString(data, at, 16).Replace("-", ""); int size = BitConverter.ToInt32(data, at + 16); at += 20;
+                if (size <= 0 || at + size > data.Length) return false;
+                string old; if (names.TryGetValue(hash, out old)) { string cube = WriteCube(data, at, size, hash, old); if (cube == null) return false; moved[old] = cube; done++; }
+                at += size;
+            }
+            if (done == 0 || done < names.Count) return false;
+
+            foreach (var kv in moved) xml = xml.Replace(">\"" + kv.Key + "\"<", ">\"" + Raw.GetString(System.Text.Encoding.UTF8.GetBytes(kv.Value)) + "\"<").Replace(">" + kv.Key + "<", ">" + Raw.GetString(System.Text.Encoding.UTF8.GetBytes(kv.Value)) + "<");
+            look["v"] = Convert.ToBase64String(Raw.GetBytes(xml));
+            foreach (var p in ps)
+            {
+                if (p == look || !p.ContainsKey("t") || (string)p["t"] != "x" || ((string)p["v"]).Length > 4000) continue;
+                string s = System.Text.Encoding.Unicode.GetString(Convert.FromBase64String((string)p["v"])).TrimEnd((char)0);
+                foreach (var kv in moved) if (s == System.Text.Encoding.UTF8.GetString(Raw.GetBytes(kv.Key))) p["v"] = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(kv.Value + (char)0));
+            }
+            return true;
+        }
+        catch { return false; }
+    }
+
+    /* Basic Correction ka "Input LUT": scripting ise load nahi karta, isliye user ko batate hain */
+    public static string InputLut(List<Dictionary<string, object>> ps)
+    {
+        foreach (var p in ps)
+        {
+            if ((int)p["i"] > 8 || !p.ContainsKey("t") || (string)p["t"] != "x") continue;
+            string v = (string)p["v"]; if (v.Length < 20 || v.Length > 4000) continue;
+            string s = System.Text.Encoding.Unicode.GetString(Convert.FromBase64String(v)).TrimEnd((char)0);
+            if (s.IndexOf((char)46) > 0) return s.Substring(s.LastIndexOfAny(new[] { (char)92, (char)47 }) + 1);
+        }
+        return null;
+    }
+
+    static byte[] Head(string b64) { return b64.Length < 16 ? new byte[0] : Convert.FromBase64String(b64.Substring(0, 16)); }
+
+    /* "ITX3", size N, 32 byte header, phir N*N*N rgb floats (red sabse tez) = .cube ka hi kram */
+    static string WriteCube(byte[] d, int at, int size, string hash, string original)
+    {
+        if (d[at] != (byte)73 || d[at + 1] != (byte)84 || d[at + 2] != (byte)88) return null;
+        int n = BitConverter.ToInt32(d, at + 4); if (n < 2 || n > 129) return null;
+        int count = n * n * n, from = at + size - count * 12; if (from < at + 8) return null;
+        string name = System.Text.Encoding.UTF8.GetString(Raw.GetBytes(original)); name = name.Substring(name.LastIndexOfAny(new[] { (char)92, (char)47 }) + 1);
+        foreach (char c in System.IO.Path.GetInvalidFileNameChars()) name = name.Replace(c, (char)95);
+        string dir = System.IO.Path.Combine(Store.Dir, "LUTs", hash.Substring(0, 8)), file = System.IO.Path.Combine(dir, System.IO.Path.GetFileNameWithoutExtension(name) + ".cube");
+        if (File.Exists(file)) return file;
+        Directory.CreateDirectory(dir);
+        var sb = new System.Text.StringBuilder(count * 30); var ci = CultureInfo.InvariantCulture;
+        sb.Append("LUT_3D_SIZE ").Append(n).Append("\r\n");
+        for (int i = 0; i < count; i++)
+            sb.Append(BitConverter.ToSingle(d, from + i * 12).ToString("0.########", ci)).Append((char)32).Append(BitConverter.ToSingle(d, from + i * 12 + 4).ToString("0.########", ci)).Append((char)32).Append(BitConverter.ToSingle(d, from + i * 12 + 8).ToString("0.########", ci)).Append("\r\n");
+        File.WriteAllText(file + ".tmp", sb.ToString()); File.Move(file + ".tmp", file);
+        return file;
     }
 }
 
