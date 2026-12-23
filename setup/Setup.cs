@@ -10,7 +10,7 @@ using Microsoft.Win32;
 
 static class Setup
 {
-    const string Version = "1.1.0";
+    const string Version = "2.0.0";
     static string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
     static string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
     static string extDir = Path.Combine(appData, @"Adobe\CEP\extensions\com.quickdrop");
