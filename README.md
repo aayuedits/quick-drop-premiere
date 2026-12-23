@@ -11,7 +11,8 @@ Close Premiere Pro, run the downloaded file, and click **Install**. You don't ne
 ## What it does
 
 - **Effects and transitions:** every one that Premiere Pro reports, including installed plugins. Small typos still match ("gausian" finds Gaussian Blur).
-- **Your presets:** reads the presets you saved in Premiere Pro and rebuilds them on the clip with their values, keyframes and easing.
+- **Your presets:** reads the presets you saved in Premiere Pro and rebuilds them on the clip with their values, keyframes and easing. Presets that scripts cannot rebuild (masks, curves) are marked **⚠ Drag in Premiere** in the list: press Enter and Quick Drop finds the preset in the Effects panel for you to drag.
+- **Light and fast:** about 30-50 MB of memory, and the preset list loads from a cache in a fraction of a second.
 - **Premiere Pro's own presets:** the built-in effect presets and Lumetri looks are in the list too.
 - **Several clips at once:** select the clips, press Enter, and all of them get the effect or preset.
 - **SFX and songs:** add as many folders of each as you like. Sounds go to the playhead, on the first free audio track, so nothing gets overwritten.
@@ -67,7 +68,7 @@ Quick Drop has two parts:
 1. **A small Windows app** (`helper/`, C#) draws the popup and the settings window. It registers the shortcut only while Premiere Pro is in front, so the keys work normally in other apps.
 2. **A hidden Premiere Pro extension** (`extension/`, CEP and ExtendScript) applies things inside Premiere Pro. The app talks to it over `127.0.0.1`, and it accepts only a short list of Quick Drop commands.
 
-Premiere Pro has no scripting command for applying a saved preset. Quick Drop reads your preset file, adds each effect, and copies its settings and keyframes. Scripts cannot write curved easing, so Quick Drop adds extra keyframes along the curve. The movement matches, but you will see more keyframes than in the original preset.
+Premiere Pro has no scripting command for applying a saved preset. Quick Drop reads your preset file, adds each effect, and copies its settings and keyframes. Scripts cannot write curved easing, so Quick Drop adds extra keyframes along the curve. The movement matches, but you will see more keyframes than in the original preset. Presets saved in older Premiere Pro versions are mapped to the newest effect layout.
 
 Quick Drop does not send anything to the internet. Your sound files stay where they are.
 
@@ -84,9 +85,10 @@ To remove it, go to **Windows Settings > Apps > Installed apps > Quick Drop for 
 
 ## Known limits
 
-- **Input LUTs:** a colour preset with an input LUT in Lumetri's Basic Correction gets everything except that LUT, so its colours will differ.
-- **Masks:** a preset with a mask is applied without the mask.
-- For an exact result with those two kinds, drag the preset from Premiere Pro's Effects panel. Quick Drop tells you when this happens.
+- **Masks and curves:** presets with a mask, Lumetri curves or colour wheels cannot be rebuilt by scripts. They are marked **⚠ Drag in Premiere**; press Enter to find them in the Effects panel, then drag them onto the clip.
+- **Input LUTs:** Quick Drop loads a preset's input LUT where it can. If the colours look wrong, press Ctrl + Z and drag the preset from the Effects panel.
+- **Easing graph:** keyframe movement matches the preset, but the speed graph has extra keyframes instead of Bezier handles.
+- **Speed:** a preset with many keyframes can take about 3 seconds to apply.
 - Some plugins store settings in a private format that cannot be copied. Quick Drop tells you when an effect or setting it tried to copy did not apply, but it cannot detect these private settings.
 - Effects and transitions use an undocumented part of Premiere Pro's scripting, so a future update could break them.
 - Windows only.
