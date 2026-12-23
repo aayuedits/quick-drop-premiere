@@ -240,6 +240,13 @@ static class Native
     [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int val, int size);
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+    [DllImport("kernel32.dll")] static extern bool SetProcessWorkingSetSize(IntPtr p, IntPtr min, IntPtr max);
+
+    /* after loading, hand unused pages back to Windows (Quick Drop sits idle most of the time) */
+    public static void TrimMemory()
+    {
+        try { using (var p = Process.GetCurrentProcess()) SetProcessWorkingSetSize(p.Handle, new IntPtr(-1), new IntPtr(-1)); } catch { }
+    }
 
     static uint lastPid; static bool lastIs;
     public static bool IsPremiere(IntPtr h)

@@ -1,4 +1,4 @@
-﻿// Quick Drop data: settings, library (SFX/music), Premiere effects list, tumhare presets, favourites.
+// Quick Drop data: settings, library (SFX/music), Premiere effects list, tumhare presets, favourites.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -13,9 +13,27 @@ public class Item
 {
     public string Id, Name, Lower, Type, Kind, Path, Cat, Dir = "";
     public int Root = -1, Depth, Count;
-    public Dictionary<string, object> Preset;   // sirf presets ke liye
+    public Dictionary<string, object> Preset;   // sirf presets ke liye, only while reading the preset files
+    public string PresetFile; public long PresetAt; public int PresetLen;   // where the preset's data sits in the disk cache (not kept in memory)
+    public void KnowDrag(string reason) { dragReason = reason; dragKnown = true; }
     public string Tag { get { return Type == "fx" ? "Effect" : Type == "tr" ? "Transition" : Type == "pre" ? "Preset" : Type == "sfx" ? "SFX" : Type == "mus" ? "Song" : "Folder"; } }
     public bool IsAudio { get { return Type == "sfx" || Type == "mus"; } }
+    /* What only Premiere can add: a mask, or binary settings (curves, colour wheels, text) that scripts can't carry */
+    string dragReason; bool dragKnown;   // worked out once: the list draws it on every repaint
+    public string DragReason
+    {
+        get
+        {
+            if (dragKnown) return dragReason;
+            dragKnown = true;
+            if (Type != "pre" || Preset == null || !Preset.ContainsKey("f")) return null;
+            bool mask = false, bin = false;
+            foreach (var f in (System.Collections.IList)Preset["f"]) { var d = f as Dictionary<string, object>; if (d == null) continue; if (d.ContainsKey("x") && d["x"] is bool && (bool)d["x"]) mask = true; if (d.ContainsKey("z")) bin = true; }
+            dragReason = mask ? "a mask" : bin ? "curves or colour data" : null;
+            return dragReason;
+        }
+    }
+    public bool NeedsDrag { get { return Type == "pre" && DragReason != null; } }
 }
 
 public class LibFolder { public string Path, Type; }
@@ -135,9 +153,10 @@ public static class Store
     {
         object o;
         if (!d.TryGetValue(k, out o) || !(o is System.Collections.ArrayList)) return;
+        var seen = new HashSet<string>();   // Premiere lists some names twice (two "Transform" effects): one row is enough, it applies the current one
         foreach (var x in (System.Collections.ArrayList)o)
         {
-            var n = x as string; if (string.IsNullOrEmpty(n)) continue;
+            var n = x as string; if (string.IsNullOrEmpty(n) || !seen.Add(n)) continue;
             list.Add(new Item { Id = k + ":" + n, Name = n, Lower = n.ToLowerInvariant(), Type = type, Kind = k, Cat = cat });
         }
     }
@@ -252,26 +271,104 @@ public static class Store
     }
 
     /* Premiere ke apne inbuilt presets (PiP, Blur, Bevel Edges, Solarize) */
-    static List<Item> factory;
-    static List<Item> LoadFactory()
+    static readonly string[] FactoryFiles = { "Factory Presets.prfpset", "Lumetri Presets.prfpset" };
+    static string FactoryDir()
     {
-        var none = new List<Item>();
         try
         {
             string adobe = System.IO.Path.Combine(Environment.GetEnvironmentVariable("ProgramW6432") ?? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Adobe");
             foreach (var dir in Directory.GetDirectories(adobe, "Adobe Premiere Pro*").OrderByDescending(x => x))
             {
                 string d = System.IO.Path.Combine(dir, @"LocalizedPresets\en_US\Effect Presets");
-                if (!File.Exists(System.IO.Path.Combine(d, "Factory Presets.prfpset"))) continue;
-                var list = new List<Item>();
-                foreach (var n in new[] { "Factory Presets.prfpset", "Lumetri Presets.prfpset" })
-                    try { list.AddRange(ParsePresets(File.ReadAllText(System.IO.Path.Combine(d, n)))); } catch { }
-                foreach (var it in list) { it.Id = "b:" + it.Id; it.Cat = "Premiere  ·  " + it.Cat; }
-                return list;
+                if (File.Exists(System.IO.Path.Combine(d, FactoryFiles[0]))) return d;
             }
         }
         catch { }
-        return none;
+        return null;
+    }
+    static List<Item> LoadFactory(string d)
+    {
+        var list = new List<Item>();
+        if (d == null) return list;
+        foreach (var n in FactoryFiles)
+            try { list.AddRange(ParsePresets(File.ReadAllText(System.IO.Path.Combine(d, n)))); } catch { }
+        foreach (var it in list) { it.Id = "b:" + it.Id; it.Cat = "Premiere  ·  " + it.Cat; }
+        return list;
+    }
+
+    /* Reading the preset files takes seconds and lots of memory, so it happens only when they change.
+       The result goes to a disk cache: in memory stay just the names; a preset's settings are read when it is applied. */
+    const string CacheFormat = "qd-presets-3";   // change when the reading of presets changes, so old caches are rebuilt
+    static string CacheKey(string user, DateTime t, string fdir)
+    {
+        var k = new System.Text.StringBuilder(CacheFormat).Append('|').Append(user).Append('|').Append(t.Ticks);
+        if (fdir != null) foreach (var n in FactoryFiles) { string p = System.IO.Path.Combine(fdir, n); k.Append('|').Append(p).Append('|').Append(File.Exists(p) ? File.GetLastWriteTimeUtc(p).Ticks : 0); }
+        return k.ToString();
+    }
+
+    static List<Item> ReadIndex(string key)
+    {
+        try
+        {
+            var d = ReadObj("presets.index.json");
+            object k, file, items;
+            if (!d.TryGetValue("key", out k) || (k as string) != key || !d.TryGetValue("file", out file) || !d.TryGetValue("items", out items)) return null;
+            string cache = F(file as string ?? "");
+            if (!File.Exists(cache)) return null;
+            var list = new List<Item>();
+            foreach (System.Collections.ArrayList r in (System.Collections.ArrayList)items)
+            {
+                string name = (string)r[1];
+                var it = new Item { Id = (string)r[0], Name = name, Lower = name.ToLowerInvariant(), Type = "pre", Kind = "pre", Cat = (string)r[2],
+                    PresetFile = cache, PresetAt = Convert.ToInt64(r[4]), PresetLen = Convert.ToInt32(r[5]) };
+                it.KnowDrag(r[3] as string);
+                list.Add(it);
+            }
+            return list;
+        }
+        catch { return null; }
+    }
+
+    static void WriteCache(List<Item> list, string key)
+    {
+        Directory.CreateDirectory(Dir);
+        string name = "presets." + DateTime.UtcNow.Ticks + ".cache", path = F(name);
+        var rows = new List<object>(); var at = new long[list.Count]; var len = new int[list.Count];
+        try
+        {
+            using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read))
+                for (int i = 0; i < list.Count; i++)
+                {
+                    var it = list[i];
+                    var drag = it.DragReason;   // worked out while the settings are still here
+                    byte[] b = System.Text.Encoding.UTF8.GetBytes(js.Serialize(it.Preset));
+                    at[i] = fs.Position; len[i] = b.Length;
+                    fs.Write(b, 0, b.Length);
+                    rows.Add(new object[] { it.Id, it.Name, it.Cat, drag, at[i], len[i] });
+                }
+        }
+        catch { try { File.Delete(path); } catch { } return; }   // no cache: the settings simply stay in memory
+        for (int i = 0; i < list.Count; i++) { list[i].PresetFile = path; list[i].PresetAt = at[i]; list[i].PresetLen = len[i]; list[i].Preset = null; }
+        WriteObj("presets.index.json", new Dictionary<string, object> { { "key", key }, { "file", name }, { "items", rows } });
+        foreach (var old in Directory.GetFiles(Dir, "presets.*.cache"))   // older caches (one may still be open: then it goes next time)
+            if (!string.Equals(old, path, StringComparison.OrdinalIgnoreCase)) try { File.Delete(old); } catch { }
+    }
+
+    /* the preset's settings as JSON, read from the disk cache */
+    public static string PresetJson(Item it)
+    {
+        try
+        {
+            if (it.PresetFile == null) return it.Preset != null ? js.Serialize(it.Preset) : null;
+            var b = new byte[it.PresetLen];
+            using (var fs = new FileStream(it.PresetFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                fs.Seek(it.PresetAt, SeekOrigin.Begin);
+                int got = 0; while (got < b.Length) { int n = fs.Read(b, got, b.Length - got); if (n <= 0) return null; got += n; }
+            }
+            return System.Text.Encoding.UTF8.GetString(b);
+        }
+        catch { return null; }
     }
 
     public static void LoadPresets()
@@ -282,13 +379,102 @@ public static class Store
             if (f == null) return;
             var t = File.GetLastWriteTimeUtc(f);
             if (f == presetsFile && t == presetsTime) return;
-            var list = ParsePresets(File.ReadAllText(f));
-            if (factory == null) factory = LoadFactory();
-            var have = new HashSet<string>(list.Select(x => x.Id));
-            list.AddRange(factory.Where(x => have.Add(x.Id)));
+            string fdir = FactoryDir(), key = CacheKey(f, t, fdir);
+            var list = ReadIndex(key);
+            if (list == null)
+            {
+                list = ParsePresets(File.ReadAllText(f));
+                var have = new HashSet<string>(list.Select(x => x.Id));
+                list.AddRange(LoadFactory(fdir).Where(x => have.Add(x.Id)));
+                MarkBinary(list);   // first, while every preset still has its own version layout
+                Remap(list);
+                WriteCache(list, key);
+                /* a Regex keeps the last text it searched (here the whole preset file): point them at nothing */
+                TopRx.Match(""); RefRx.Match(""); ParamRx.Match(""); PresetRefRx.Match("");
+            }
             Presets = list; presetsFile = f; presetsTime = t; Fire();
+            /* reading the preset files leaves big temporary text behind: give that memory back */
+            System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+            Native.TrimMemory();
         }
         catch { }
+    }
+
+    /* Binary settings (Lumetri curves, colour wheels, text) contain zero characters, which can't travel through
+       Premiere's script channel. Where such a setting differs from what nearly every preset has (the default),
+       the preset is marked "z": Quick Drop then hands it to Premiere itself (Effects panel), so nothing is lost. */
+    static bool HasZero(string b64)
+    {
+        if (b64 == null || b64.Length < 8) return false;
+        byte[] b; try { b = Convert.FromBase64String(b64); } catch { return false; }
+        for (int i = 0; i + 1 < b.Length - 2; i += 2) if (b[i] == 0 && b[i + 1] == 0) return true;   // the last pair may be the end of a text
+        return false;
+    }
+
+    /* An effect can change between Premiere versions (Lumetri: 98 settings in old presets, 130 now). Premiere matches
+       a preset's settings by their ParameterID, so Quick Drop moves old presets onto the newest layout it has seen. */
+    static void Remap(List<Item> list)
+    {
+        var newest = new Dictionary<string, Dictionary<string, object>>();
+        foreach (var it in list)
+            foreach (Dictionary<string, object> f in (System.Collections.IList)it.Preset["f"])
+            {
+                string m = (string)f["m"]; Dictionary<string, object> best;
+                if (!newest.TryGetValue(m, out best) || (int)f["c"] > (int)best["c"]) newest[m] = f;
+            }
+        var layouts = new Dictionary<string, Dictionary<int, int>>();
+        foreach (var kv in newest)
+        {
+            var map = new Dictionary<int, int>();
+            foreach (Dictionary<string, object> q in (System.Collections.IList)kv.Value["p"]) if (q.ContainsKey("pid")) map[(int)q["pid"]] = (int)q["i"];
+            layouts[kv.Key] = map;
+        }
+        foreach (var it in list)
+            foreach (Dictionary<string, object> f in (System.Collections.IList)it.Preset["f"])
+            {
+                string m = (string)f["m"]; var top = newest[m];
+                if ((int)f["c"] == (int)top["c"]) continue;
+                var map = layouts[m]; var ps = (System.Collections.IList)f["p"];
+                var byOld = new Dictionary<int, int>(); bool usable = true;
+                foreach (Dictionary<string, object> q in ps) { if (!q.ContainsKey("pid")) { usable = false; break; } }
+                if (!usable || map.Count < 10) continue;   // not enough to go on: keep matching by name
+                var keep = new List<Dictionary<string, object>>();
+                foreach (Dictionary<string, object> q in ps)
+                {
+                    int ni; if (!map.TryGetValue((int)q["pid"], out ni)) continue;   // setting that no longer exists
+                    byOld[(int)q["i"]] = ni; q["i"] = ni; keep.Add(q);
+                }
+                ps.Clear(); foreach (var q in keep) ps.Add(q);
+                int v;
+                if (byOld.TryGetValue((int)f["wi"], out v)) f["wi"] = v; else f["wi"] = -1;
+                if (byOld.TryGetValue((int)f["wm"], out v)) f["wm"] = v; else f["wm"] = -1;
+                var menus = new List<int>(); foreach (int mi in (List<int>)f["menus"]) if (byOld.TryGetValue(mi, out v)) menus.Add(v);
+                f["menus"] = menus; f["c"] = top["c"];
+            }
+    }
+
+    static void MarkBinary(List<Item> list)
+    {
+        var seen = new Dictionary<string, Dictionary<string, int>>();
+        var hits = new List<Tuple<Dictionary<string, object>, string, string, Dictionary<string, object>>>();
+        foreach (var it in list)
+            foreach (Dictionary<string, object> f in (System.Collections.IList)it.Preset["f"])
+                foreach (Dictionary<string, object> q in (System.Collections.IList)f["p"])
+                {
+                    if (!q.ContainsKey("t") || (string)q["t"] != "x" || !HasZero((string)q["v"])) continue;
+                    string key = (string)f["m"] + "#" + f["c"] + "#" + q["i"], v = (string)q["v"];
+                    Dictionary<string, int> c; if (!seen.TryGetValue(key, out c)) seen[key] = c = new Dictionary<string, int>();
+                    int n; c.TryGetValue(v, out n); c[v] = n + 1;
+                    hits.Add(Tuple.Create(f, key, v, q));
+                }
+        foreach (var h in hits)
+        {
+            var c = seen[h.Item2]; int total = c.Values.Sum(), best = c.Values.Max();
+            bool isDefault = total >= 5 && c[h.Item3] == best && best * 2 > total;
+            if (!isDefault) h.Item1["z"] = true;
+            else ((System.Collections.IList)h.Item1["p"]).Remove(h.Item4);   // default anyway: a new effect already has it, and sending it could cut it short
+        }
     }
 
     class Obj { public string Tag, Cls, Body; }
@@ -353,14 +539,34 @@ public static class Store
                     if (val == null) continue;
                     val["i"] = int.Parse(pr.Groups[1].Value);
                     val["n"] = Tag1(p.Body, "Name") ?? "";
+                    int pid; if (int.TryParse(Tag1(p.Body, "ParameterID") ?? "", out pid)) val["pid"] = pid;
+                    if (lumetri && (string)val["n"] == "Color Space") continue;   // Premiere picks this from the sequence (seen: preset 28, Premiere's own drop 26)
                     ps.Add(val);
                 }
                 if (embedded != null && lumetri && !Luts.Relink(embedded, ps)) ps.Add(new Dictionary<string, object> { { "t", "x" }, { "v", "" }, { "i", 0 }, { "n", "" } });
                 string inputLut = lumetri ? Luts.InputLut(ps) : null;
+                int lutAt = -1, lutMenu = -1;   // Basic Correction: the LUT file setting and the "Input LUT" menu after it
+                if (inputLut != null)
+                {
+                    foreach (var q in ps) if (lutAt < 0 && q.ContainsKey("t") && (string)q["t"] == "x" && (int)q["i"] <= 8 && Luts.Text((string)q["v"]).EndsWith(inputLut)) lutAt = (int)q["i"];
+                    foreach (var q in ps) if (lutAt >= 0 && lutMenu < 0 && (int)q["i"] > lutAt && (string)q["n"] == "Input LUT") lutMenu = (int)q["i"];
+                }
+                /* Every LUT / look file setting has a menu after it that must say "file" (1). Presets save it as 0. */
+                var menus = new List<int>();
+                if (lumetri)
+                    foreach (var q in ps)
+                    {
+                        if (!q.ContainsKey("t") || (string)q["t"] != "x") continue;
+                        string file = Luts.Text((string)q["v"]);
+                        if (file.Length < 5 || file.IndexOf((char)46) < 0 || (file.IndexOf((char)92) < 0 && file.IndexOf((char)47) < 0)) continue;
+                        var menu = ps.Where(m => (int)m["i"] > (int)q["i"] && ((string)m["n"] == "Input LUT" || (string)m["n"] == "Look")).OrderBy(m => (int)m["i"]).FirstOrDefault();
+                        if (menu != null && !menus.Contains((int)menu["i"])) menus.Add((int)menu["i"]);
+                    }
                 filters.Add(new Dictionary<string, object> {
                     { "k", kind }, { "d", Tag1(comp.Body, "DisplayName") ?? "" }, { "m", Tag1(fp.Body, "FilterMatchName") ?? "" },
                     { "ty", int.Parse(Tag1(fp.Body, "Type") ?? "0") },                 // 0 scale, 1 anchor to in point, 2 anchor to out point
-                    { "a", Tag1(fp.Body, "AnchorInPoint") ?? "0" }, { "o", Tag1(fp.Body, "AnchorOutPoint") ?? "0" }, { "c", count }, { "p", ps }, { "w", inputLut ?? "" }, { "x", comp.Body.Contains("<SubComponent ") } });   // x: effect par mask hai
+                    { "a", Tag1(fp.Body, "AnchorInPoint") ?? "0" }, { "o", Tag1(fp.Body, "AnchorOutPoint") ?? "0" }, { "c", count }, { "p", ps }, { "w", inputLut ?? "" }, { "x", comp.Body.Contains("<SubComponent ") }, { "wi", lutAt }, { "wm", lutMenu }, { "menus", menus },   // x: effect par mask hai
+                    { "ch", kind == "a" ? Regex.Matches(Tag1(comp.Body, "AudioChannelLayout") ?? "", "channellabel").Count : 0 } });   // audio presets keep one copy per clip type (mono / stereo / 5.1); Premiere uses only the matching one
             }
             if (filters.Count == 0) continue;
 
@@ -458,7 +664,12 @@ public static class Luts
         catch { return false; }
     }
 
-    /* Basic Correction ka "Input LUT": scripting ise load nahi karta, isliye user ko batate hain */
+    public static string Text(string b64)
+    {
+        try { if (b64.Length < 20 || b64.Length > 4000) return ""; return System.Text.Encoding.Unicode.GetString(Convert.FromBase64String(b64)).TrimEnd((char)0); } catch { return ""; }
+    }
+
+    /* Basic Correction ka "Input LUT" file name */
     public static string InputLut(List<Dictionary<string, object>> ps)
     {
         foreach (var p in ps)
@@ -507,6 +718,20 @@ public static class Bridge
             var req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + Port() + "/run");
             req.Method = "POST"; req.Proxy = null; req.Timeout = 30000; req.ContentType = "application/json";
             var body = System.Text.Encoding.UTF8.GetBytes(Store.Json.To(new Dictionary<string, object> { { "fn", fn }, { "args", args } }));
+            using (var s = req.GetRequestStream()) s.Write(body, 0, body.Length);
+            using (var resp = req.GetResponse())
+            using (var rd = new StreamReader(resp.GetResponseStream(), System.Text.Encoding.UTF8)) return rd.ReadToEnd();
+        }
+        catch { return "ERR:Quick Drop isn't loaded in Premiere Pro yet. Restart Premiere Pro and try again."; }
+    }
+    /* one argument that is already JSON (a preset from the disk cache), sent as it is */
+    public static string RunJson(string fn, string json)
+    {
+        try
+        {
+            var req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + Port() + "/run");
+            req.Method = "POST"; req.Proxy = null; req.Timeout = 30000; req.ContentType = "application/json";
+            var body = System.Text.Encoding.UTF8.GetBytes("{\"fn\":" + Store.Json.To(fn) + ",\"args\":[" + json + "]}");
             using (var s = req.GetRequestStream()) s.Write(body, 0, body.Length);
             using (var resp = req.GetResponse())
             using (var rd = new StreamReader(resp.GetResponseStream(), System.Text.Encoding.UTF8)) return rd.ReadToEnd();

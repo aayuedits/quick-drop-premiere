@@ -1,4 +1,4 @@
-﻿// Quick Drop popup: Ctrl+Space pe turant khulne wali search window (Windows ki apni window, Premiere ki web window nahi).
+// Quick Drop popup: Ctrl+Space pe turant khulne wali search window (Windows ki apni window, Premiere ki web window nahi).
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -15,7 +15,7 @@ public static class Theme
         Line = Color.FromArgb(56, 59, 70), Tx = Color.FromArgb(240, 241, 245), Tx2 = Color.FromArgb(184, 188, 200), Tx3 = Color.FromArgb(138, 143, 158),
         Acc = Color.FromArgb(47, 140, 255), Sel = Color.FromArgb(38, 66, 110), Err = Color.FromArgb(255, 110, 110), Ok = Color.FromArgb(90, 200, 140),
         Fx = Color.FromArgb(127, 178, 255), Tr = Color.FromArgb(94, 214, 224), Sfx = Color.FromArgb(95, 211, 154), Mus = Color.FromArgb(200, 155, 255),
-        Pre = Color.FromArgb(255, 170, 90), Fav = Color.FromArgb(255, 200, 87);
+        Pre = Color.FromArgb(255, 170, 90), Fav = Color.FromArgb(255, 200, 87), Warn = Color.FromArgb(230, 185, 95);
     public static readonly Font Ui = new Font("Segoe UI", 9.5f), UiBig = new Font("Segoe UI", 13f), UiSmall = new Font("Segoe UI", 8.25f), UiBold = new Font("Segoe UI Semibold", 9.5f);
 
     public static Color ColorOf(Item it)
@@ -361,17 +361,22 @@ public class PopupForm : Form
         int x = r.X + 38;
         string name = it.Name;
         var nameSize = TextRenderer.MeasureText(g, name, Theme.Ui);
-        int maxName = r.Width - 330;
+        var pt = Parts(it, r);
+        bool drag = it.NeedsDrag;
+        int right = drag ? pt.Tag.X - 140 : pt.Tag.X - 8;   // text stops before the drag note / tag
+        int maxName = Math.Min(r.Width - 330, right - x);
         TextRenderer.DrawText(g, name, it.Type == "dir" ? Theme.UiBold : Theme.Ui, new Rectangle(x, r.Y, Math.Min(nameSize.Width, maxName), r.Height), Theme.Tx, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
         x += Math.Min(nameSize.Width, maxName) + 8;
-        if (!string.IsNullOrEmpty(it.Cat))
+        if (!string.IsNullOrEmpty(it.Cat) && right - x > 30)
         {
-            TextRenderer.DrawText(g, it.Cat, Theme.UiSmall, new Rectangle(x, r.Y, 150, r.Height), Theme.Tx3, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
-            x += Math.Min(TextRenderer.MeasureText(g, it.Cat, Theme.UiSmall).Width, 150) + 8;
+            int cw = Math.Min(150, right - x);
+            TextRenderer.DrawText(g, it.Cat, Theme.UiSmall, new Rectangle(x, r.Y, cw, r.Height), Theme.Tx3, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            x += Math.Min(TextRenderer.MeasureText(g, it.Cat, Theme.UiSmall).Width, cw) + 8;
         }
-        var pt = Parts(it, r);
         using (var p = Theme.Round(pt.Tag, 9)) using (var b = new SolidBrush(Theme.Mix(sel ? Theme.Sel : Theme.Bg, col, 0.2))) g.FillPath(b, p);
         TextRenderer.DrawText(g, TagOf(it), Theme.UiSmall, pt.Tag, Theme.Mix(col, Color.White, 0.2), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        if (drag)   // a light note at the side: Premiere has to add this one, by a drag from the Effects panel
+            TextRenderer.DrawText(g, "⚠ Drag in Premiere", Theme.UiSmall, new Rectangle(pt.Tag.X - 132, r.Y, 126, r.Height), Theme.Warn, TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.NoPadding);
         if (it.IsAudio)
         {
             bool playing = Preview.Playing == it.Path;
@@ -436,6 +441,7 @@ public class PopupForm : Form
     {
         if (it == null || busy) return;
         if (it.Type == "dir") { EnterScope(it); return; }
+        if (it.NeedsDrag) { FindForDrag(it); return; }
         busy = true;
         string query = q.Text;
         if (stay) Say("Applying " + it.Name + "...", false); else BackToPremiere();
@@ -443,7 +449,7 @@ public class PopupForm : Form
         {
             string r;
             if (it.IsAudio) r = Bridge.Run("qdInsert", it.Path);
-            else if (it.Type == "pre") r = Bridge.Run("qdApplyPreset", it.Preset);
+            else if (it.Type == "pre") { string pj = Store.PresetJson(it); r = pj == null ? "ERR:Couldn't read this preset. Open Settings and press Scan effects." : Bridge.RunJson("qdApplyPreset", pj); }
             else r = Bridge.Run("qdApply", it.Kind, it.Name);
             BeginInvoke((MethodInvoker)delegate
             {
@@ -460,6 +466,27 @@ public class PopupForm : Form
                 ShowFor(premiere);
                 q.Text = query; q.SelectionStart = q.Text.Length;
                 Say(err, true);
+            });
+        });
+    }
+
+    /* Presets with a mask or binary settings: only Premiere adds them exactly, so put the preset in the Effects panel for one drag */
+    void FindForDrag(Item it)
+    {
+        busy = true;
+        IntPtr target = premiere;
+        BackToPremiere();
+        ThreadPool.QueueUserWorkItem(delegate
+        {
+            Thread.Sleep(250);
+            string err = EffectsSearch.Show(target, it.Name);
+            BeginInvoke((MethodInvoker)delegate
+            {
+                busy = false;
+                Store.Remember(it);
+                string why = "\"" + it.Name + "\" has " + (it.DragReason ?? "settings") + ", which only Premiere can add exactly. ";
+                if (err == null) Program.Balloon(why + "It is now in the Effects panel: drag it onto the clip.", false);
+                else Program.Balloon(why + err + " Then drag it from the Effects panel onto the clip.", true);
             });
         });
     }
@@ -481,5 +508,54 @@ public class PopupForm : Form
         if (ctrl && k == Keys.Oemcomma) { OpenSettings(); return true; }
         if (ctrl && k >= Keys.D1 && k <= Keys.D7) { SetFilter(ChipKeys[k - Keys.D1]); return true; }
         return base.ProcessCmdKey(ref m, keyData);
+    }
+}
+
+/* Shows a preset in Premiere's Effects panel: Shift+7 (Effects panel), Shift+F (its search box), then puts the name in.
+   It types nothing unless the search box really has the keyboard, so no timeline shortcut can fire by mistake. */
+static class EffectsSearch
+{
+    [StructLayout(LayoutKind.Sequential)] struct GuiInfo { public int size, flags; public IntPtr active, focus, capture, menu, move, caret; public int l, t, r, b; }
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GuiInfo info);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder b, int n);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
+    [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, string l, uint flags, uint timeout, out IntPtr result);
+    [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
+
+    static void Key(byte vk, bool shift)
+    {
+        if (shift) keybd_event(0x10, 0, 0, UIntPtr.Zero);
+        keybd_event(vk, 0, 0, UIntPtr.Zero); Thread.Sleep(30); keybd_event(vk, 0, 2, UIntPtr.Zero);
+        if (shift) keybd_event(0x10, 0, 2, UIntPtr.Zero);
+    }
+
+    static IntPtr FocusedEdit(IntPtr premiere)
+    {
+        uint pid; uint thread = GetWindowThreadProcessId(premiere, out pid);
+        var g = new GuiInfo(); g.size = Marshal.SizeOf(typeof(GuiInfo));
+        if (!GetGUIThreadInfo(thread, ref g) || g.focus == IntPtr.Zero) return IntPtr.Zero;
+        var cls = new StringBuilder(64); GetClassName(g.focus, cls, 64);
+        return cls.ToString() == "Edit" && GetAncestor(g.focus, 2) == GetAncestor(premiere, 2) ? g.focus : IntPtr.Zero;
+    }
+
+    public static string Show(IntPtr premiere, string name)
+    {
+        if (premiere == IntPtr.Zero || Native.GetForegroundWindow() == IntPtr.Zero || !Native.IsPremiere(Native.GetForegroundWindow())) return "Premiere Pro wasn't in front.";
+        IntPtr edit = IntPtr.Zero;
+        for (int tries = 0; tries < 2 && edit == IntPtr.Zero; tries++)
+        {
+            /* a shortcut typed into a text box would become text: Escape only moves the focus out of it */
+            for (int i = 0; i < 2 && FocusedEdit(premiere) != IntPtr.Zero; i++) { Key(0x1B, false); Thread.Sleep(150); }
+            Key(0x37, true); Thread.Sleep(350);      // Shift+7: Effects panel
+            Key(0x46, true); Thread.Sleep(250);      // Shift+F: its search box
+            edit = FocusedEdit(premiere);
+        }
+        if (edit == IntPtr.Zero) return "Couldn't reach the Effects panel search (shortcuts Shift+7 and Shift+F). Type the name there yourself.";
+        IntPtr r;
+        SendMessageTimeout(edit, 0x00B1, IntPtr.Zero, new IntPtr(-1), 2, 1000, out r);   // select all
+        SendMessageTimeout(edit, 0x00C2, new IntPtr(1), name, 2, 1000, out r);           // replace with the name
+        return null;
     }
 }
