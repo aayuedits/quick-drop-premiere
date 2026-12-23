@@ -39,8 +39,9 @@ HOW TO USE
     SFX / song  -> at the playhead, on the first free audio track
     Effect      -> on all selected clips (or the clip under the playhead)
     Preset      -> on all selected clips, with its values and keyframes
-                   (Masks and input LUTs can't be copied: Quick Drop tells you.
-                   For those, drag the preset from the Effects panel.)
+                   Presets with a mask or a curve show "Drag in Premiere" in
+                   the list. Press Enter on one and Quick Drop finds it in the
+                   Effects panel, then drag it onto the clip yourself.
     Transition  -> on the edge of the selected clip nearest the playhead
 - Folders show up too: type "pop" and press Enter on the Pop folder to see all its sounds.
   Backspace = back out of the folder.
