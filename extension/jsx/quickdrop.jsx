@@ -147,7 +147,9 @@ function qdParseKeys(str, f, inT, outT) {
         var tk = Number(q[0]), t = f.ty == 2 ? outT + (tk - o) / QD_TICKS : inT + (tk - a) / QD_TICKS * scale, v;
         if (q[1] == "true" || q[1] == "false") v = [q[1] == "true" ? 1 : 0];
         else { var xy = q[1].split(":"); v = []; for (var j = 0; j < xy.length; j++) v.push(Number(xy[j])); }
-        keys.push({ t: t, v: v, b: q[1] == "true" || q[1] == "false", m: Number(q[2]), si: Number(q[4] || 0), ii: Number(q[5] || 0), so: Number(q[6] || 0), io: Number(q[7] || 0),
+        /* a stretched preset keeps its shape: Premiere divides the speeds by the same factor as the times (checked against Premiere's own drop) */
+        var sp = f.ty == 2 ? 1 : scale;
+        keys.push({ t: t, v: v, b: q[1] == "true" || q[1] == "false", m: Number(q[2]), si: Number(q[4] || 0) / sp, ii: Number(q[5] || 0), so: Number(q[6] || 0) / sp, io: Number(q[7] || 0),
             s: q.length >= 14 ? [Number(q[10]), Number(q[11]), Number(q[12]), Number(q[13])] : null });
     }
     return keys;
@@ -216,7 +218,7 @@ function qdBake(keys, inT, frame) {
         for (var t = inT + n * frame; t < b.t - frame * 0.05; t += frame) if (t > a.t + frame * 0.05) pts.push({ t: t, v: qdValueAt(a, b, t, path) });
         pts.push({ t: b.t, v: b.v });
         var r = range; for (var z = 0; z < pts.length; z++) for (d = 0; d < a.v.length; d++) r = Math.max(r, Math.abs(pts[z].v[d] - a.v[d]));
-        pts = qdThin(pts, r * 0.001);
+        pts = qdThin(pts, r * 0.0002);   // tight enough to stay under a pixel on big moves
         for (var k = 1; k < pts.length - 1; k++) out.push({ t: pts[k].t, v: pts[k].v, m: 0 });
     }
     return out;
@@ -232,9 +234,11 @@ function qdSetKeys(prop, p, f, inT, outT, frame) {
     var old = prop.getKeys(), i;
     for (i = 0; i < keys.length; i++) {
         var k = keys[i], t = qdTime(k.t), v = k.b ? k.v[0] == 1 : (k.v.length == 2 ? k.v : k.v[0]);
+        var lastKey = i == keys.length - 1;
         prop.addKey(t);
-        prop.setValueAtKey(t, v, false);
-        prop.setInterpolationTypeAtKey(t, k.m, i == keys.length - 1);
+        prop.setValueAtKey(t, v, lastKey && k.m == 0);
+        /* a key added by a script is already linear (checked in Premiere): only hold keys need the extra call */
+        if (k.m != 0) prop.setInterpolationTypeAtKey(t, k.m, lastKey);
     }
     /* setTimeVarying can leave a key of its own at the playhead */
     if (old) for (i = 0; i < old.length; i++) { var mine = false; for (var j = 0; j < keys.length; j++) if (Math.abs(keys[j].t - old[i].seconds) < 0.0005) mine = true; if (!mine) prop.removeKey(old[i]); }
@@ -269,18 +273,20 @@ function qdSetBlob(prop, b64, match) {
     prop.setValue(out.join(""), true);
     return true;
 }
-function qdSetParams(comp, f, inT, outT, frame) {
-    var bad = 0, props = comp.properties;
+/* fresh: the effect was just added (nothing on it is animated yet). Premiere redraws its panels only after the
+   last setting, not after each of the (up to 130) settings: that is most of the time a preset used to take. */
+function qdSetParams(comp, f, inT, outT, frame, fresh) {
+    var bad = 0, props = comp.properties, last = f.p.length - 1;
     for (var i = 0; i < f.p.length; i++) {
-        var p = f.p[i], prop = qdFindProp(props, p, f.c);
+        var p = f.p[i], prop = qdFindProp(props, p, f.c), ui = i == last;
         if (!prop) continue;   // setting from another version of the effect: Premiere drops these too
         try {
             if (p.kf) { if (!qdSetKeys(prop, p, f, inT, outT, frame)) bad++; }
             else if (p.t == "x") { if (!qdSetBlob(prop, p.v, f.m)) bad++; }
             else {
-                if (prop.isTimeVarying()) prop.setTimeVarying(false);
-                if (p.t == "c") prop.setColorValue(p.v[0], p.v[1], p.v[2], p.v[3], true);
-                else prop.setValue(p.v, true);
+                if (!fresh && prop.isTimeVarying()) prop.setTimeVarying(false);
+                if (p.t == "c") prop.setColorValue(p.v[0], p.v[1], p.v[2], p.v[3], ui);
+                else prop.setValue(p.v, ui);
             }
         } catch (e) { bad++; }
     }
@@ -310,13 +316,44 @@ function qdEffect(isV, match, name) {
 
 function qdBuiltIn(match) { return match == "AE.ADBE Motion" || match == "AE.ADBE Opacity" || /^Internal (Volume|Channel Volume) (Stereo|Mono|51|Multi)/.test(match); }
 
+/* Basic Correction "Input LUT": after the LUT file is set, its menu must say "custom file" (1), not "None" (0).
+   Presets save that menu as 0, which is why the LUT didn't show before. */
+function qdInputLut(comp, f) {
+    var props = comp.properties;
+    if (f.wi < 0 || f.wm < 0 || props.numItems != f.c) return false;
+    try { props[f.wm].setValue(1, true); return true; } catch (e) { return false; }
+}
+
+/* Same for the Look: a look file is set, so its menu goes to 1 as in Premiere's own drop */
+function qdMenus(comp, f) {
+    var props = comp.properties;
+    if (!f.menus || props.numItems != f.c) return;
+    for (var i = 0; i < f.menus.length; i++) if (f.menus[i] != f.wm) { try { props[f.menus[i]].setValue(1, true); } catch (e) {} }
+}
+
+/* An audio preset stores each effect once per channel layout (stereo, mono, 5.1). Premiere's own drop uses the copy
+   that fits the clip (checked: stereo clip -> stereo values, mono clip -> mono values). The clip's built-in Volume
+   effect tells its layout. */
+function qdPickChannels(preset, clip) {
+    var have = {}, n = 0, first = 0, i, ch = 0;
+    for (i = 0; i < preset.f.length; i++) if (preset.f[i].k == "a" && preset.f[i].ch) { if (!first) first = preset.f[i].ch; if (!have[preset.f[i].ch]) { have[preset.f[i].ch] = 1; n++; } }
+    if (n < 2) return 0;
+    try {
+        for (i = 0; i < clip.components.numItems && !ch; i++) {
+            var m = String(clip.components[i].matchName);
+            if (/^Internal Volume Mono/.test(m)) ch = 1; else if (/^Internal Volume Stereo/.test(m)) ch = 2; else if (/^Internal Volume 51/.test(m)) ch = 6;
+        }
+    } catch (e) {}
+    return have[ch] ? ch : first;
+}
+
 function qdApplyPreset(preset) {
     var seq = app.project.activeSequence;
     if (!seq) return qdErr("Open a sequence first");
     app.enableQE();
     var qs = qe.project.getActiveSequence(), needV = false, needA = false, i;
     for (i = 0; i < preset.f.length; i++) { if (preset.f[i].k == "v") needV = true; else needA = true; }
-    var frame = Number(seq.timebase) / QD_TICKS, added = 0, bad = 0, missing = {}, hit = 0, groups = [], lut = "", mask = false;
+    var frame = Number(seq.timebase) / QD_TICKS, added = 0, bad = 0, missing = {}, hit = 0, groups = [], lut = "", lutTried = false, mask = false;
     if (needV) groups.push([true, qdTargets(seq.videoTracks, true)]);
     if (needA) groups.push([false, qdTargets(seq.audioTracks, false)]);
     for (var g = 0; g < groups.length; g++) {
@@ -326,9 +363,14 @@ function qdApplyPreset(preset) {
             var q = qdFindQE(isV ? qs.getVideoTrackAt(targets[t][0]) : qs.getAudioTrackAt(targets[t][0]), clip);
             var inT = Number(clip.inPoint.ticks) / QD_TICKS, outT = Number(clip.outPoint.ticks) / QD_TICKS;
             hit++;
-            for (i = 0; i < preset.f.length; i++) {
+            var wantCh = isV ? 0 : qdPickChannels(preset, clip);
+            /* Premiere's drop puts each new effect on top, so the clip ends up with them in reverse order. Scripts add
+               video effects on top too, but audio effects at the bottom: walk audio presets backwards to match. */
+            for (var step = 0; step < preset.f.length; step++) {
+                i = isV ? step : preset.f.length - 1 - step;
                 var f = preset.f[i], comp = null;
                 if ((f.k == "v") != isV) continue;
+                if (wantCh && f.ch && f.ch != wantCh) continue;   // copy saved for another clip type (mono / stereo / 5.1)
                 if (qdBuiltIn(f.m)) {
                     for (var k = clip.components.numItems - 1; k >= 0; k--) if (clip.components[k].matchName == f.m) { comp = clip.components[k]; break; }
                 } else if (q) {
@@ -343,8 +385,10 @@ function qdApplyPreset(preset) {
                 }
                 if (!comp) { missing[f.d || f.m] = 1; continue; }
                 added++;
-                bad += qdSetParams(comp, f, inT, outT, frame);
-                if (f.w) lut = f.w;
+                bad += qdSetParams(comp, f, inT, outT, frame, !qdBuiltIn(f.m));
+                qdMenus(comp, f);
+                if (f.w && !qdInputLut(comp, f)) lut = f.w;
+                else if (f.w) lutTried = true;
                 if (f.x) mask = true;
             }
         }
@@ -354,7 +398,8 @@ function qdApplyPreset(preset) {
     if (!added) return qdErr("Couldn't apply \"" + preset.name + "\"" + (miss.length ? ": " + miss.join(", ") + " isn't installed" : ""));
     var notes = [];
     if (miss.length) notes.push("Not installed here: " + miss.join(", "));
-    if (lut) notes.push("Its input LUT (" + lut + ") can't be loaded by scripts, so colours will differ");
+    if (lut) notes.push("Its input LUT (" + lut + ") couldn't be loaded, so colours will differ");
+    if (lutTried && !lut) notes.push("The input LUT was loaded a new way. If the picture looks grey and flat, press Ctrl+Z and drag this preset from the Effects panel");
     if (mask) notes.push("Its mask can't be copied by scripts");
     if (bad) notes.push(bad + " small setting(s) kept their default");
     if (lut || mask) notes.push("For the exact result, drag this preset from Premiere's Effects panel");
